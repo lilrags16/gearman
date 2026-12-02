@@ -18,9 +18,12 @@ handle /tools/gearman/api/* {
 	}
 }
 
-@gearman_shell path /tools/gearman/*
+@gearman_shell {
+	path /tools/gearman/*
+	not path /tools/gearman/api/*
+}
 header @gearman_shell {
-	Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+	Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 	Cross-Origin-Opener-Policy "same-origin"
 	Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
 	Referrer-Policy "strict-origin-when-cross-origin"
