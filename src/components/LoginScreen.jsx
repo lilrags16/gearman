@@ -121,7 +121,7 @@ export default function LoginScreen({ onAuthenticated }) {
           </form>
 
           {error && <p className="auth-message auth-message--error" role="alert"><CircleAlert size={17} />{error}</p>}
-          <p className="login-card__security"><ShieldCheck size={15} /> Secured with encrypted sessions and phishing-resistant passkeys.</p>
+          <p className="login-card__security"><ShieldCheck size={15} /> Secured with server-side sessions and phishing-resistant passkeys.</p>
         </div>
       </section>
     </main>
