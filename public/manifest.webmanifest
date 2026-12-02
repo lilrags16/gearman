@@ -1,0 +1,18 @@
+{
+  "name": "Gearman Project Tracker",
+  "short_name": "Gearman",
+  "description": "A garage-friendly project tracker for jobs, parts, photos, and dependencies.",
+  "start_url": "/tools/gearman/",
+  "scope": "/tools/gearman/",
+  "display": "standalone",
+  "background_color": "#111513",
+  "theme_color": "#111513",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

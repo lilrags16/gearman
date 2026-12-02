@@ -1,0 +1,68 @@
+name: Test and deploy Gearman
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gearman-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.0'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build production assets
+        run: npm run build
+
+      - name: Install rclone
+        run: curl --fail --silent --show-error https://rclone.org/install.sh | sudo bash
+
+      - name: Configure deployment connection
+        env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG }}
+        run: |
+          test -n "$RCLONE_CONFIG_CONTENT"
+          mkdir -p "$HOME/.config/rclone"
+          umask 077
+          printf '%s' "$RCLONE_CONFIG_CONTENT" > "$HOME/.config/rclone/rclone.conf"
+
+      - name: Publish static files
+        run: |
+          rclone mkdir do:/var/www/bragsdale.net/tools/gearman
+          rclone copy dist do:/var/www/bragsdale.net/tools/gearman \
+            --checksum \
+            --delete-after \
+            --create-empty-src-dirs
+
+      - name: Verify public deployment
+        run: |
+          for attempt in $(seq 1 12); do
+            if curl --fail --silent --show-error \
+              https://bragsdale.net/tools/gearman/ | grep -q '<title>Gearman'; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo 'The public Gearman URL did not return the expected app.' >&2
+          exit 1
