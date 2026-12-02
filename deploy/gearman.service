@@ -1,0 +1,39 @@
+[Unit]
+Description=Gearman project tracker API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/gearman/current
+Environment=NODE_ENV=production
+Environment=GEARMAN_HOST=127.0.0.1
+Environment=GEARMAN_PORT=4195
+Environment=GEARMAN_DATA_DIR=/var/lib/gearman
+Environment=GEARMAN_TRUSTED_ORIGIN=https://bragsdale.net
+Environment=GEARMAN_RP_ID=bragsdale.net
+Environment=GEARMAN_RP_NAME=Gearman
+ExecStartPre=/usr/bin/test -s /opt/gearman/current/server/index.mjs
+ExecStart=/usr/local/bin/node22 --disable-warning=ExperimentalWarning server/index.mjs
+Restart=always
+RestartSec=3
+TimeoutStartSec=20
+TimeoutStopSec=15
+UMask=0027
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/gearman
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

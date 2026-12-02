@@ -10,6 +10,7 @@ import {
   LockKeyhole,
   Package,
   Plus,
+  RefreshCw,
   Search,
   Settings2,
   SlidersHorizontal,
@@ -25,6 +26,7 @@ import PartDialog from './components/PartDialog';
 import ProjectDialog from './components/ProjectDialog';
 import { seedWorkspace } from './lib/seed';
 import { loadWorkspace, saveWorkspace } from './lib/storage';
+import { getServerWorkspace, saveServerWorkspace } from './lib/api';
 import {
   formatMoney,
   isTaskBlocked,
@@ -46,9 +48,10 @@ function copy(value) {
   return structuredClone(value);
 }
 
-export default function App() {
+export default function App({ session, onSessionExpired, onOpenAccount }) {
   const [workspace, setWorkspace] = useState(null);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [saveStatus, setSaveStatus] = useState('saved');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [openTaskId, setOpenTaskId] = useState(null);
@@ -60,36 +63,57 @@ export default function App() {
   const [view, setView] = useState('tasks');
   const [toast, setToast] = useState(null);
   const hydrated = useRef(false);
+  const saveChain = useRef(Promise.resolve());
+  const saveSequence = useRef(0);
 
   useEffect(() => {
     let active = true;
-    loadWorkspace()
-      .then((stored) => {
+    hydrated.current = false;
+    setLoadError('');
+    getServerWorkspace()
+      .then(async (remote) => {
+        const local = await loadWorkspace(session.user.id).catch(() => null);
+        const nextWorkspace = remote.workspace?.projects
+          ? remote.workspace
+          : local?.projects ? local : copy(seedWorkspace);
         if (!active) return;
-        setWorkspace(stored?.projects ? stored : copy(seedWorkspace));
+        setWorkspace(nextWorkspace);
         hydrated.current = true;
+        saveWorkspace(nextWorkspace, session.user.id).catch(() => {});
       })
-      .catch(() => {
+      .catch((error) => {
         if (!active) return;
-        setLoadError(true);
-        setWorkspace(copy(seedWorkspace));
-        hydrated.current = true;
+        if (error.status === 401) {
+          onSessionExpired();
+          return;
+        }
+        setLoadError(error.message || 'Your projects could not be loaded from the server.');
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadAttempt, onSessionExpired, session.user.id]);
 
   useEffect(() => {
-    if (!workspace || !hydrated.current || loadError) return undefined;
+    if (!workspace || !hydrated.current) return undefined;
+    const sequence = ++saveSequence.current;
+    const snapshot = copy(workspace);
     setSaveStatus('saving');
     const timer = window.setTimeout(() => {
-      saveWorkspace(workspace)
-        .then(() => setSaveStatus('saved'))
-        .catch(() => setSaveStatus('error'));
+      saveWorkspace(snapshot, session.user.id).catch(() => {});
+      saveChain.current = saveChain.current
+        .catch(() => {})
+        .then(() => saveServerWorkspace(session.csrfToken, snapshot))
+        .then(() => {
+          if (sequence === saveSequence.current) setSaveStatus('saved');
+        })
+        .catch((error) => {
+          if (error.status === 401) onSessionExpired();
+          else if (sequence === saveSequence.current) setSaveStatus('error');
+        });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [workspace, loadError]);
+  }, [workspace, session.csrfToken, session.user.id, onSessionExpired]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -130,6 +154,20 @@ export default function App() {
         return PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority];
       });
   }, [activeProject, filter, search]);
+
+  if (!workspace && loadError) {
+    return (
+      <div className="auth-unavailable">
+        <span><CloudOff size={28} /></span>
+        <p className="eyebrow">SQLite connection</p>
+        <h1>Your projects stayed put</h1>
+        <p>{loadError}</p>
+        <button className="btn btn--primary" onClick={() => setLoadAttempt((value) => value + 1)}>
+          <RefreshCw size={17} /> Try again
+        </button>
+      </div>
+    );
+  }
 
   if (!workspace) {
     return (
@@ -335,7 +373,7 @@ export default function App() {
     setProjectDialog(null);
     setPartDialog(null);
     setOpenTaskId(null);
-    setToast({ tone: 'neutral', message: 'Project deleted from this device.' });
+    setToast({ tone: 'neutral', message: 'Project deleted.' });
   };
 
   const exportBackup = () => {
@@ -358,6 +396,8 @@ export default function App() {
         onSelectProject={selectProject}
         onNewProject={() => setProjectDialog({ mode: 'new' })}
         onExport={exportBackup}
+        user={session.user}
+        onOpenAccount={onOpenAccount}
         open={sidebarOpen}
         onSetOpen={setSidebarOpen}
       />
@@ -381,7 +421,7 @@ export default function App() {
                       {saveStatus === 'saving' && <Clock3 size={14} />}
                       {saveStatus === 'saved' && <Check size={14} />}
                       {saveStatus === 'error' && <CloudOff size={14} />}
-                      {saveStatus === 'saving' ? 'Saving' : saveStatus === 'saved' ? 'Saved' : 'Not saved'}
+                      {saveStatus === 'saving' ? 'Saving' : saveStatus === 'saved' ? 'Saved to server' : 'Not saved'}
                     </span>
                     <button className="icon-btn icon-btn--bordered" onClick={() => setProjectDialog({ mode: 'edit', project: activeProject })} aria-label="Project settings">
                       <Settings2 size={18} />
@@ -542,10 +582,10 @@ export default function App() {
         />
       )}
 
-      {loadError && (
+      {saveStatus === 'error' && (
         <div className="persistence-warning">
           <AlertCircle size={17} />
-          Private storage is unavailable in this browser. Changes will last only until this tab closes.
+          The server could not save the latest change. Keep this tab open and try another edit after the connection returns.
         </div>
       )}
 

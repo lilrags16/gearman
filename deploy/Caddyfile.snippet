@@ -1,0 +1,30 @@
+# Place these directives inside the bragsdale.net server block, before its final
+# catch-all handle.
+redir /tools/gearman /tools/gearman/ 308
+
+handle /tools/gearman/api/* {
+	request_body {
+		max_size 28MB
+	}
+	reverse_proxy 127.0.0.1:4195 {
+		lb_try_duration 10s
+		lb_try_interval 250ms
+		health_uri /tools/gearman/api/health
+		health_interval 15s
+		health_timeout 2s
+		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-Host bragsdale.net
+		header_up X-Real-IP {client_ip}
+	}
+}
+
+@gearman_shell path /tools/gearman/*
+header @gearman_shell {
+	Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+	Cross-Origin-Opener-Policy "same-origin"
+	Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+	Referrer-Policy "strict-origin-when-cross-origin"
+	Strict-Transport-Security "max-age=31536000"
+	X-Content-Type-Options "nosniff"
+	X-Frame-Options "DENY"
+}

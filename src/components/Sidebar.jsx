@@ -1,9 +1,11 @@
 import {
   Check,
+  Database,
   Download,
-  HardDrive,
   Menu,
   Plus,
+  Settings,
+  UserRound,
   X,
 } from 'lucide-react';
 import Logo from './Logo';
@@ -14,6 +16,8 @@ export default function Sidebar({
   onSelectProject,
   onNewProject,
   onExport,
+  user,
+  onOpenAccount,
   open,
   onSetOpen,
 }) {
@@ -71,11 +75,22 @@ export default function Sidebar({
             <Download size={17} />
             Export backup
           </button>
-          <div className="local-note">
-            <HardDrive size={16} />
+          <button className="sidebar__account" onClick={() => {
+            onOpenAccount();
+            onSetOpen(false);
+          }}>
+            <span className="sidebar__avatar"><UserRound size={17} /></span>
             <span>
-              <strong>Stored on this device</strong>
-              Works without an account
+              <strong>{user.displayName}</strong>
+              Account & passkeys
+            </span>
+            <Settings size={16} />
+          </button>
+          <div className="local-note">
+            <Database size={16} />
+            <span>
+              <strong>Synced to the server</strong>
+              SQLite-backed project storage
             </span>
           </div>
         </div>
