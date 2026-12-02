@@ -151,7 +151,7 @@ export default function AccountDialog({ session, required, onClose, onSessionCha
           <section className="account-identity">
             <span className="account-avatar">{session.user.displayName.charAt(0).toUpperCase()}</span>
             <div><strong>{session.user.displayName}</strong><span>@{session.user.username}</span></div>
-            <span className="account-role"><ShieldCheck size={14} /> Owner</span>
+            <span className="account-role"><ShieldCheck size={14} /> Gearman account</span>
           </section>
 
           <section className="account-section" aria-labelledby="password-title">

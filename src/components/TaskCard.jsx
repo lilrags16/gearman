@@ -7,6 +7,7 @@ import {
   LockKeyhole,
   MessageSquare,
   Package,
+  UserRound,
 } from 'lucide-react';
 import {
   dueState,
@@ -15,7 +16,7 @@ import {
   isTaskBlocked,
 } from '../lib/utils';
 
-export default function TaskCard({ task, tasks, onOpen, onToggleDone }) {
+export default function TaskCard({ task, tasks, members, onOpen, onToggleDone }) {
   const blockedBy = getBlockingTasks(task, tasks);
   const blocked = isTaskBlocked(task, tasks);
   const subtasks = task.subtasks || [];
@@ -29,6 +30,7 @@ export default function TaskCard({ task, tasks, onOpen, onToggleDone }) {
     0,
   );
   const due = task.status !== 'done' ? dueState(task.dueDate) : null;
+  const assignee = (members || []).find((member) => member.id === task.assigneeId);
 
   return (
     <article
@@ -66,6 +68,11 @@ export default function TaskCard({ task, tasks, onOpen, onToggleDone }) {
           {due && (
             <span className={`due due--${due.tone}`}>
               <Clock3 size={13} /> {due.label}
+            </span>
+          )}
+          {assignee && (
+            <span className="assignee-pill" title={`Assigned to ${assignee.displayName}`}>
+              <UserRound size={13} /> {assignee.displayName}
             </span>
           )}
         </div>

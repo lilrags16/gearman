@@ -61,6 +61,38 @@ const SCHEMA = `
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS shared_projects (
+    project_id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    data_json TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS shared_projects_owner_user_id ON shared_projects(owner_user_id);
+
+  CREATE TABLE IF NOT EXISTS project_members (
+    project_id TEXT NOT NULL REFERENCES shared_projects(project_id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('owner', 'editor')),
+    joined_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, user_id)
+  );
+
+  CREATE INDEX IF NOT EXISTS project_members_user_id ON project_members(user_id);
+
+  CREATE TABLE IF NOT EXISTS project_invites (
+    token_hash TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES shared_projects(project_id) ON DELETE CASCADE,
+    invited_by_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'editor' CHECK (role = 'editor'),
+    created_at TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS project_invites_expires_at ON project_invites(expires_at);
+
   CREATE TABLE IF NOT EXISTS login_attempts (
     key_hash TEXT PRIMARY KEY,
     attempts INTEGER NOT NULL,
@@ -98,5 +130,6 @@ export function openDatabase(databasePath) {
 export function cleanExpired(database, now = Math.floor(Date.now() / 1000)) {
   database.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
   database.prepare('DELETE FROM webauthn_challenges WHERE expires_at <= ?').run(now);
+  database.prepare('DELETE FROM project_invites WHERE expires_at <= ?').run(now);
   database.prepare('DELETE FROM login_attempts WHERE updated_at <= ?').run(now - 24 * 60 * 60);
 }

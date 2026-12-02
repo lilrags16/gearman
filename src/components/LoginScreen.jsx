@@ -7,6 +7,7 @@ import {
   LoaderCircle,
   PackageCheck,
   ShieldCheck,
+  Users,
 } from 'lucide-react';
 import Logo from './Logo';
 import {
@@ -22,8 +23,8 @@ function friendlyError(error, fallback) {
   return error?.message || fallback;
 }
 
-export default function LoginScreen({ onAuthenticated }) {
-  const [username, setUsername] = useState('owner');
+export default function LoginScreen({ onAuthenticated, invitation = null, onBackToInvite = null }) {
+  const [username, setUsername] = useState(invitation ? '' : 'owner');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -74,6 +75,13 @@ export default function LoginScreen({ onAuthenticated }) {
 
       <section className="login-panel" aria-labelledby="login-title">
         <div className="login-card">
+          {invitation && (
+            <div className="login-invite-note">
+              <Users size={18} />
+              <span><strong>Sign in to join {invitation.projectName}</strong>Your invitation will be waiting after sign-in.</span>
+              {onBackToInvite && <button onClick={onBackToInvite}>Create account</button>}
+            </div>
+          )}
           <div className="login-card__mark"><KeyRound size={22} /></div>
           <p className="eyebrow">Authorized crew only</p>
           <h2 id="login-title">Unlock the shop</h2>

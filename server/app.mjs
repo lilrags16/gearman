@@ -26,14 +26,17 @@ const LOGIN_WINDOW_SECONDS = 15 * 60;
 const LOGIN_MAX_ATTEMPTS = 5;
 const LOGIN_LOCK_SECONDS = 15 * 60;
 const MAX_CHALLENGES = 2_048;
+const INVITE_LIFETIME_SECONDS = 7 * 24 * 60 * 60;
+const PROJECT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const dummyPasswordHash = hashPassword('Gearman timing equalizer password');
 
 export class ApiError extends Error {
-  constructor(status, message, headers = {}) {
+  constructor(status, message, headers = {}, details = {}) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.headers = headers;
+    this.details = details;
   }
 }
 
@@ -43,6 +46,26 @@ function nowSeconds() {
 
 function nowIso() {
   return new Date().toISOString();
+}
+
+function assertProjectId(value) {
+  if (typeof value !== 'string' || !PROJECT_ID_PATTERN.test(value)) {
+    throw new ApiError(400, 'That project identifier is invalid.');
+  }
+  return value;
+}
+
+function parseStoredJson(value, message) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new ApiError(500, message);
+  }
+}
+
+function stripCollaboration(project) {
+  const { collaboration: _collaboration, ...stored } = project;
+  return stored;
 }
 
 function routePath(pathname, basePath) {
@@ -519,43 +542,404 @@ async function verifyAuthentication(database, config, req, res) {
   });
 }
 
+function projectMembers(database, projectId) {
+  return database.prepare(`SELECT
+      u.id, u.username, u.display_name AS displayName, pm.role, pm.joined_at AS joinedAt
+      FROM project_members pm
+      JOIN users u ON u.id=pm.user_id
+      WHERE pm.project_id=?
+      ORDER BY CASE pm.role WHEN 'owner' THEN 0 ELSE 1 END, lower(u.display_name)`)
+    .all(projectId);
+}
+
+function sharedProjectRows(database, userId) {
+  return database.prepare(`SELECT
+      sp.project_id AS projectId, sp.owner_user_id AS ownerUserId,
+      sp.data_json AS dataJson, sp.revision, sp.updated_at AS updatedAt,
+      pm.role, owner.display_name AS ownerName
+      FROM project_members pm
+      JOIN shared_projects sp ON sp.project_id=pm.project_id
+      JOIN users owner ON owner.id=sp.owner_user_id
+      WHERE pm.user_id=?
+      ORDER BY sp.created_at`)
+    .all(userId);
+}
+
+function decorateSharedProject(database, row) {
+  const project = parseStoredJson(
+    row.dataJson,
+    'A shared project could not be read. Restore a backup or contact the server administrator.',
+  );
+  return {
+    ...project,
+    collaboration: {
+      role: row.role,
+      ownerId: row.ownerUserId,
+      ownerName: row.ownerName,
+      revision: row.revision,
+      updatedAt: row.updatedAt,
+      members: projectMembers(database, row.projectId),
+    },
+  };
+}
+
+function mergedWorkspace(database, userId) {
+  const personalRow = database.prepare(`SELECT data_json AS dataJson, revision, updated_at AS updatedAt
+      FROM workspaces WHERE user_id=?`).get(userId);
+  const sharedRows = sharedProjectRows(database, userId);
+  if (!personalRow && !sharedRows.length) {
+    return { workspace: null, revision: 0, updatedAt: null, sharedRevisions: {} };
+  }
+
+  const personal = personalRow
+    ? parseStoredJson(
+        personalRow.dataJson,
+        'The saved workspace could not be read. Restore a backup or contact the server administrator.',
+      )
+    : { version: 3, activeProjectId: null, projects: [], templates: [] };
+  const sharedIds = new Set(sharedRows.map((row) => row.projectId));
+  const projects = [
+    ...(Array.isArray(personal.projects) ? personal.projects : [])
+      .filter((project) => !sharedIds.has(project?.id)),
+    ...sharedRows.map((row) => decorateSharedProject(database, row)),
+  ];
+  const activeProjectId = projects.some((project) => project.id === personal.activeProjectId)
+    ? personal.activeProjectId
+    : projects[0]?.id || null;
+
+  return {
+    workspace: {
+      ...personal,
+      version: Math.max(Number(personal.version) || 0, 3),
+      activeProjectId,
+      projects,
+      templates: Array.isArray(personal.templates) ? personal.templates : [],
+    },
+    revision: personalRow?.revision || 0,
+    updatedAt: personalRow?.updatedAt || null,
+    sharedRevisions: Object.fromEntries(sharedRows.map((row) => [row.projectId, row.revision])),
+  };
+}
+
 async function getWorkspace(database, res, session) {
-  const row = database.prepare(`SELECT data_json AS dataJson, revision, updated_at AS updatedAt
-      FROM workspaces WHERE user_id=?`).get(session.userId);
-  if (!row) {
-    json(res, 200, { workspace: null, revision: 0, updatedAt: null });
-    return;
+  json(res, 200, mergedWorkspace(database, session.userId));
+}
+
+function validateWorkspace(workspace) {
+  if (!workspace || typeof workspace !== 'object' || Array.isArray(workspace) || !Array.isArray(workspace.projects)) {
+    throw new ApiError(400, 'The workspace is missing its project list.');
   }
-  let workspace;
-  try {
-    workspace = JSON.parse(row.dataJson);
-  } catch {
-    throw new ApiError(500, 'The saved workspace could not be read. Restore a backup or contact the server administrator.');
+  const projectIds = new Set();
+  for (const project of workspace.projects) {
+    if (!project || typeof project !== 'object' || Array.isArray(project)) {
+      throw new ApiError(400, 'One of the projects is malformed.');
+    }
+    const projectId = assertProjectId(project.id);
+    if (projectIds.has(projectId)) throw new ApiError(400, 'The project list contains a duplicate project.');
+    projectIds.add(projectId);
+    if (!Array.isArray(project.tasks)) throw new ApiError(400, 'One of the projects is missing its task list.');
   }
-  json(res, 200, { workspace, revision: row.revision, updatedAt: row.updatedAt });
+  return workspace;
 }
 
 async function putWorkspace(database, config, req, res, session) {
   const body = await readJson(req, config.maxWorkspaceBytes);
-  const workspace = body.workspace;
-  if (!workspace || typeof workspace !== 'object' || Array.isArray(workspace) || !Array.isArray(workspace.projects)) {
-    throw new ApiError(400, 'The workspace is missing its project list.');
+  const workspace = validateWorkspace(body.workspace);
+  let changedProjectIds = null;
+  if (body.changedProjectIds !== undefined) {
+    if (!Array.isArray(body.changedProjectIds) || body.changedProjectIds.length > 500) {
+      throw new ApiError(400, 'The changed project list is malformed.');
+    }
+    changedProjectIds = new Set(body.changedProjectIds.map(assertProjectId));
   }
-  const dataJson = JSON.stringify(workspace);
-  if (Buffer.byteLength(dataJson) > config.maxWorkspaceBytes) {
+  const inputById = new Map(workspace.projects.map((project) => [project.id, project]));
+  const memberships = sharedProjectRows(database, session.userId);
+  const sharedIds = new Set(memberships.map((row) => row.projectId));
+  const revokedProject = workspace.projects.find((project) => project.collaboration && !sharedIds.has(project.id));
+  if (revokedProject) {
+    throw new ApiError(
+      409,
+      'Your access to this shared project changed. Reload Gearman to update your project list.',
+      {},
+      { code: 'PROJECT_ACCESS_CHANGED', projectId: revokedProject.id },
+    );
+  }
+  const personalWorkspace = {
+    ...workspace,
+    version: Math.max(Number(workspace.version) || 0, 3),
+    projects: workspace.projects
+      .filter((project) => !sharedIds.has(project.id))
+      .map(stripCollaboration),
+    templates: Array.isArray(workspace.templates) ? workspace.templates : [],
+  };
+  const personalJson = JSON.stringify(personalWorkspace);
+  if (Buffer.byteLength(personalJson) > config.maxWorkspaceBytes) {
     throw new ApiError(413, 'This workspace is too large to save. Remove a few photos and try again.');
   }
+
   const timestamp = nowIso();
-  database.prepare(`INSERT INTO workspaces (user_id, data_json, revision, updated_at)
-      VALUES (?, ?, 1, ?)
-      ON CONFLICT(user_id) DO UPDATE SET
-        data_json=excluded.data_json,
-        revision=workspaces.revision+1,
-        updated_at=excluded.updated_at`)
-    .run(session.userId, dataJson, timestamp);
-  const row = database.prepare('SELECT revision, updated_at AS updatedAt FROM workspaces WHERE user_id=?')
-    .get(session.userId);
-  json(res, 200, { saved: true, revision: row.revision, updatedAt: row.updatedAt });
+  database.transaction(() => {
+    for (const membership of memberships) {
+      const submitted = inputById.get(membership.projectId);
+      if (!submitted) continue;
+      if (changedProjectIds && !changedProjectIds.has(membership.projectId)) continue;
+      const projectJson = JSON.stringify(stripCollaboration(submitted));
+      if (Buffer.byteLength(projectJson) > config.maxWorkspaceBytes) {
+        throw new ApiError(413, 'This shared project is too large to save. Remove a few photos and try again.');
+      }
+      if (projectJson === membership.dataJson) continue;
+      if (!['owner', 'editor'].includes(membership.role)) {
+        throw new ApiError(403, 'You do not have permission to edit this shared project.');
+      }
+      const expectedRevision = Number(submitted.collaboration?.revision);
+      if (!Number.isInteger(expectedRevision) || expectedRevision !== membership.revision) {
+        throw new ApiError(
+          409,
+          'This project changed on another device. Reload the latest copy before editing again.',
+          {},
+          {
+            code: 'PROJECT_CONFLICT',
+            projectId: membership.projectId,
+            currentRevision: membership.revision,
+          },
+        );
+      }
+      database.prepare(`UPDATE shared_projects SET data_json=?, revision=revision+1, updated_at=?
+          WHERE project_id=? AND revision=?`)
+        .run(projectJson, timestamp, membership.projectId, membership.revision);
+    }
+
+    database.prepare(`INSERT INTO workspaces (user_id, data_json, revision, updated_at)
+        VALUES (?, ?, 1, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+          data_json=excluded.data_json,
+          revision=workspaces.revision+1,
+          updated_at=excluded.updated_at`)
+      .run(session.userId, personalJson, timestamp);
+  })();
+
+  json(res, 200, { saved: true, ...mergedWorkspace(database, session.userId) });
+}
+
+function inviteFromToken(database, token) {
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    throw new ApiError(404, 'That crew invitation is invalid or has expired.');
+  }
+  const row = database.prepare(`SELECT
+      pi.token_hash AS tokenHash, pi.project_id AS projectId, pi.role,
+      pi.expires_at AS expiresAt, sp.data_json AS dataJson,
+      inviter.display_name AS inviterName
+      FROM project_invites pi
+      JOIN shared_projects sp ON sp.project_id=pi.project_id
+      JOIN users inviter ON inviter.id=pi.invited_by_user_id
+      WHERE pi.token_hash=? AND pi.expires_at>?`)
+    .get(sha256(token), nowSeconds());
+  if (!row) throw new ApiError(404, 'That crew invitation is invalid or has expired.');
+  const project = parseStoredJson(row.dataJson, 'The invited project could not be read.');
+  return { ...row, projectName: project.name || 'Untitled project' };
+}
+
+function publicInvite(row) {
+  return {
+    projectId: row.projectId,
+    projectName: row.projectName,
+    inviterName: row.inviterName,
+    role: row.role,
+    expiresAt: new Date(row.expiresAt * 1000).toISOString(),
+  };
+}
+
+async function getProjectInvite(database, res, token) {
+  json(res, 200, { invite: publicInvite(inviteFromToken(database, token)) });
+}
+
+function consumeProjectInvite(database, token, userId) {
+  return database.transaction(() => {
+    const invite = inviteFromToken(database, token);
+    database.prepare(`INSERT INTO project_members (project_id, user_id, role, joined_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(project_id, user_id) DO NOTHING`)
+      .run(invite.projectId, userId, invite.role, nowIso());
+    database.prepare('DELETE FROM project_invites WHERE token_hash=?').run(invite.tokenHash);
+    return invite;
+  })();
+}
+
+async function registerFromInvite(database, config, req, res, token) {
+  const body = await readJson(req, 32 * 1024);
+  let username;
+  let displayName;
+  try {
+    username = normalizeUsername(body.username);
+    displayName = normalizeDisplayName(body.displayName);
+    assertPassword(body.password);
+  } catch (error) {
+    throw new ApiError(400, error.message);
+  }
+
+  let user;
+  let invite;
+  try {
+    database.transaction(() => {
+      invite = inviteFromToken(database, token);
+      user = createUser(database, {
+        username,
+        displayName,
+        password: body.password,
+        mustChangePassword: false,
+      });
+      database.prepare(`INSERT INTO project_members (project_id, user_id, role, joined_at)
+          VALUES (?, ?, ?, ?)`)
+        .run(invite.projectId, user.id, invite.role, nowIso());
+      database.prepare('DELETE FROM project_invites WHERE token_hash=?').run(invite.tokenHash);
+    })();
+  } catch (error) {
+    if (String(error?.message || '').includes('UNIQUE constraint failed: users.username')) {
+      throw new ApiError(409, 'That username is already in use. Sign in to accept the invitation with that account.');
+    }
+    throw error;
+  }
+
+  const created = createSession(database, config, user.id, 'password');
+  json(res, 201, {
+    ...publicSession(database, created.session),
+    joinedProjectId: invite.projectId,
+  }, { cookies: [created.cookie] });
+}
+
+async function acceptProjectInvite(database, req, res, session, token) {
+  await readJson(req, 4 * 1024);
+  const invite = consumeProjectInvite(database, token, session.userId);
+  json(res, 200, {
+    joinedProjectId: invite.projectId,
+    ...mergedWorkspace(database, session.userId),
+  });
+}
+
+function ownerMembership(database, projectId, userId) {
+  const row = database.prepare(`SELECT sp.owner_user_id AS ownerUserId, pm.role
+      FROM shared_projects sp
+      LEFT JOIN project_members pm ON pm.project_id=sp.project_id AND pm.user_id=?
+      WHERE sp.project_id=?`).get(userId, projectId);
+  if (!row || row.ownerUserId !== userId || row.role !== 'owner') {
+    throw new ApiError(403, 'Only the project owner can manage crew access.');
+  }
+  return row;
+}
+
+async function createProjectInvite(database, config, req, res, session, projectId) {
+  const body = await readJson(req, config.maxWorkspaceBytes);
+  const project = body.project;
+  if (!project || typeof project !== 'object' || Array.isArray(project) || project.id !== projectId) {
+    throw new ApiError(400, 'The project invitation is missing its project data.');
+  }
+  validateWorkspace({ projects: [project] });
+  const projectJson = JSON.stringify(stripCollaboration(project));
+  if (Buffer.byteLength(projectJson) > config.maxWorkspaceBytes) {
+    throw new ApiError(413, 'This project is too large to share. Remove a few photos and try again.');
+  }
+
+  const timestamp = nowIso();
+  const token = randomToken();
+  const expiresAt = nowSeconds() + INVITE_LIFETIME_SECONDS;
+  database.transaction(() => {
+    database.prepare('DELETE FROM project_invites WHERE expires_at<=?').run(nowSeconds());
+    const existing = database.prepare('SELECT owner_user_id AS ownerUserId FROM shared_projects WHERE project_id=?')
+      .get(projectId);
+    if (existing) {
+      ownerMembership(database, projectId, session.userId);
+    } else {
+      const personalRow = database.prepare('SELECT data_json AS dataJson FROM workspaces WHERE user_id=?')
+        .get(session.userId);
+      const personal = personalRow
+        ? parseStoredJson(personalRow.dataJson, 'The saved workspace could not be read.')
+        : null;
+      if (!personal?.projects?.some((candidate) => candidate?.id === projectId)) {
+        throw new ApiError(409, 'Wait for this project to finish saving before inviting crew.');
+      }
+      database.prepare(`INSERT INTO shared_projects
+          (project_id, owner_user_id, data_json, revision, created_at, updated_at)
+          VALUES (?, ?, ?, 1, ?, ?)`)
+        .run(projectId, session.userId, projectJson, timestamp, timestamp);
+      database.prepare(`INSERT INTO project_members (project_id, user_id, role, joined_at)
+          VALUES (?, ?, 'owner', ?)`)
+        .run(projectId, session.userId, timestamp);
+      const personalWithoutSharedProject = {
+        ...personal,
+        projects: personal.projects.filter((candidate) => candidate?.id !== projectId),
+      };
+      database.prepare(`UPDATE workspaces SET data_json=?, revision=revision+1, updated_at=? WHERE user_id=?`)
+        .run(JSON.stringify(personalWithoutSharedProject), timestamp, session.userId);
+    }
+    const inviteCount = database.prepare('SELECT COUNT(*) AS count FROM project_invites WHERE project_id=?')
+      .get(projectId).count;
+    if (inviteCount >= 25) {
+      throw new ApiError(429, 'This project already has several active invitations. Let one expire or be used before creating another.');
+    }
+    database.prepare(`INSERT INTO project_invites
+        (token_hash, project_id, invited_by_user_id, role, created_at, expires_at)
+        VALUES (?, ?, ?, 'editor', ?, ?)`)
+      .run(sha256(token), projectId, session.userId, timestamp, expiresAt);
+  })();
+
+  const inviteUrl = new URL(config.appPath, config.trustedOrigin);
+  inviteUrl.searchParams.set('invite', token);
+  json(res, 201, {
+    inviteUrl: inviteUrl.toString(),
+    expiresAt: new Date(expiresAt * 1000).toISOString(),
+    ...mergedWorkspace(database, session.userId),
+  });
+}
+
+async function removeProjectMember(database, res, session, projectId, memberId) {
+  ownerMembership(database, projectId, session.userId);
+  const member = database.prepare(`SELECT pm.role, u.display_name AS displayName
+      FROM project_members pm JOIN users u ON u.id=pm.user_id
+      WHERE pm.project_id=? AND pm.user_id=?`).get(projectId, memberId);
+  if (!member) throw new ApiError(404, 'That crew member is not on this project.');
+  if (member.role === 'owner') throw new ApiError(400, 'The project owner cannot be removed.');
+  database.transaction(() => {
+    database.prepare('DELETE FROM project_members WHERE project_id=? AND user_id=?').run(projectId, memberId);
+    clearMemberAssignments(database, projectId, memberId);
+  })();
+  json(res, 200, {
+    removed: true,
+    removedDisplayName: member.displayName,
+    ...mergedWorkspace(database, session.userId),
+  });
+}
+
+async function leaveSharedProject(database, res, session, projectId) {
+  const membership = database.prepare('SELECT role FROM project_members WHERE project_id=? AND user_id=?')
+    .get(projectId, session.userId);
+  if (!membership) throw new ApiError(404, 'That shared project was not found.');
+  if (membership.role === 'owner') throw new ApiError(400, 'Owners must delete the shared project instead of leaving it.');
+  database.transaction(() => {
+    database.prepare('DELETE FROM project_members WHERE project_id=? AND user_id=?').run(projectId, session.userId);
+    clearMemberAssignments(database, projectId, session.userId);
+  })();
+  json(res, 200, { left: true, ...mergedWorkspace(database, session.userId) });
+}
+
+function clearMemberAssignments(database, projectId, userId) {
+  const row = database.prepare('SELECT data_json AS dataJson FROM shared_projects WHERE project_id=?').get(projectId);
+  if (!row) return;
+  const project = parseStoredJson(row.dataJson, 'The shared project could not be read.');
+  let changed = false;
+  const tasks = (project.tasks || []).map((task) => {
+    if (task.assigneeId !== userId) return task;
+    changed = true;
+    return { ...task, assigneeId: '', updatedAt: nowIso() };
+  });
+  if (!changed) return;
+  database.prepare(`UPDATE shared_projects SET data_json=?, revision=revision+1, updated_at=? WHERE project_id=?`)
+    .run(JSON.stringify({ ...project, tasks }), nowIso(), projectId);
+}
+
+async function deleteSharedProject(database, res, session, projectId) {
+  ownerMembership(database, projectId, session.userId);
+  database.prepare('DELETE FROM shared_projects WHERE project_id=?').run(projectId);
+  json(res, 200, { deleted: true, ...mergedWorkspace(database, session.userId) });
 }
 
 export function createRequestHandler({ database, config, logger = console }) {
@@ -601,6 +985,18 @@ export function createRequestHandler({ database, config, logger = console }) {
         return;
       }
 
+      const publicInviteMatch = route.match(/^\/invites\/([A-Za-z0-9_-]{43})$/);
+      if (req.method === 'GET' && publicInviteMatch) {
+        await getProjectInvite(database, res, publicInviteMatch[1]);
+        return;
+      }
+
+      const inviteRegistrationMatch = route.match(/^\/invites\/([A-Za-z0-9_-]{43})\/register$/);
+      if (req.method === 'POST' && inviteRegistrationMatch) {
+        await registerFromInvite(database, config, req, res, inviteRegistrationMatch[1]);
+        return;
+      }
+
       const session = requireSession(database, req);
 
       if (req.method === 'GET' && route === '/workspace') {
@@ -631,6 +1027,42 @@ export function createRequestHandler({ database, config, logger = console }) {
         return;
       }
 
+      const inviteAcceptanceMatch = route.match(/^\/invites\/([A-Za-z0-9_-]{43})\/accept$/);
+      if (req.method === 'POST' && inviteAcceptanceMatch) {
+        await acceptProjectInvite(database, req, res, session, inviteAcceptanceMatch[1]);
+        return;
+      }
+
+      const projectInviteMatch = route.match(/^\/projects\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})\/invites$/);
+      if (req.method === 'POST' && projectInviteMatch) {
+        await createProjectInvite(database, config, req, res, session, assertProjectId(projectInviteMatch[1]));
+        return;
+      }
+
+      const leaveProjectMatch = route.match(/^\/projects\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})\/members\/me$/);
+      if (req.method === 'DELETE' && leaveProjectMatch) {
+        await leaveSharedProject(database, res, session, assertProjectId(leaveProjectMatch[1]));
+        return;
+      }
+
+      const memberRemovalMatch = route.match(/^\/projects\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})\/members\/(usr_[A-Za-z0-9-]{1,128})$/);
+      if (req.method === 'DELETE' && memberRemovalMatch) {
+        await removeProjectMember(
+          database,
+          res,
+          session,
+          assertProjectId(memberRemovalMatch[1]),
+          memberRemovalMatch[2],
+        );
+        return;
+      }
+
+      const sharedProjectMatch = route.match(/^\/projects\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})$/);
+      if (req.method === 'DELETE' && sharedProjectMatch) {
+        await deleteSharedProject(database, res, session, assertProjectId(sharedProjectMatch[1]));
+        return;
+      }
+
       if (req.method === 'POST' && route === '/passkeys/registration/options') {
         await readJson(req, 4 * 1024);
         await registrationOptions(database, config, req, res, session);
@@ -658,7 +1090,7 @@ export function createRequestHandler({ database, config, logger = console }) {
         return;
       }
       if (error instanceof ApiError) {
-        json(res, error.status, { error: error.message }, { headers: error.headers });
+        json(res, error.status, { error: error.message, ...error.details }, { headers: error.headers });
         return;
       }
       logger.error('Gearman API error', error);

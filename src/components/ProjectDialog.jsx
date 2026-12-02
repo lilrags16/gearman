@@ -7,6 +7,7 @@ const COLORS = ['#f28c28', '#42a5a1', '#d95d76', '#7a8ee8', '#8bb55a', '#d2a63f'
 export default function ProjectDialog({ project, onClose, onSave, onDelete }) {
   const editing = Boolean(project);
   const [draft, setDraft] = useState(() => ({
+    ...(project || {}),
     id: project?.id || makeId('project'),
     name: project?.name || '',
     vehicle: project?.vehicle || '',
@@ -90,13 +91,17 @@ export default function ProjectDialog({ project, onClose, onSave, onDelete }) {
             <div className="danger-zone">
               {!confirmDelete ? (
                 <button type="button" className="text-danger" onClick={() => setConfirmDelete(true)}>
-                  <Trash2 size={16} /> Delete project
+                  <Trash2 size={16} /> {project.collaboration?.role === 'editor' ? 'Leave shared project' : project.collaboration ? 'Delete shared project' : 'Delete project'}
                 </button>
               ) : (
                 <div className="delete-confirm">
                   <AlertTriangle size={18} />
-                  <span>This removes every task and photo in this project.</span>
-                  <button type="button" onClick={() => onDelete(project.id)}>Delete it</button>
+                  <span>{project.collaboration?.role === 'editor'
+                    ? 'This removes the project from your shop. The owner keeps all project data.'
+                    : project.collaboration
+                      ? 'This removes the shared project, tasks, and photos for every crew member.'
+                      : 'This removes every task and photo in this project.'}</span>
+                  <button type="button" onClick={() => onDelete(project.id)}>{project.collaboration?.role === 'editor' ? 'Leave it' : 'Delete it'}</button>
                   <button type="button" onClick={() => setConfirmDelete(false)}>Cancel</button>
                 </div>
               )}

@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  CalendarDays,
   Check,
   CheckCircle2,
   ClipboardList,
   Clock3,
   CloudOff,
   Gauge,
+  History,
+  LayoutTemplate,
   LockKeyhole,
   Package,
   Plus,
@@ -15,23 +18,39 @@ import {
   Settings2,
   SlidersHorizontal,
   Sparkles,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
+import ActivityView from './components/ActivityView';
+import CalendarView from './components/CalendarView';
 import Sidebar from './components/Sidebar';
 import TaskCard from './components/TaskCard';
 import TaskDrawer from './components/TaskDrawer';
 import MaterialsView from './components/MaterialsView';
 import PartDialog from './components/PartDialog';
 import ProjectDialog from './components/ProjectDialog';
+import ShareDialog from './components/ShareDialog';
+import TemplateDialog from './components/TemplateDialog';
 import { seedWorkspace } from './lib/seed';
 import { loadWorkspace, saveWorkspace } from './lib/storage';
-import { getServerWorkspace, saveServerWorkspace } from './lib/api';
+import {
+  createProjectInvite,
+  deleteSharedProject,
+  getServerWorkspace,
+  leaveSharedProject,
+  removeProjectMember,
+  saveServerWorkspace,
+} from './lib/api';
+import { instantiateTemplate, taskToTemplate } from './lib/templates';
 import {
   formatMoney,
   isTaskBlocked,
+  makeId,
   normalizePart,
+  PROCUREMENT_LABELS,
   projectMetrics,
+  STATUS_LABELS,
 } from './lib/utils';
 
 const FILTERS = [
@@ -48,6 +67,39 @@ function copy(value) {
   return structuredClone(value);
 }
 
+function workspaceWithDefaults(value) {
+  return {
+    ...value,
+    version: Math.max(Number(value?.version) || 0, 3),
+    projects: Array.isArray(value?.projects) ? value.projects : [],
+    templates: Array.isArray(value?.templates) ? value.templates : [],
+  };
+}
+
+function revisionMap(remote, workspace) {
+  return {
+    ...Object.fromEntries(
+      (workspace?.projects || [])
+        .filter((project) => project.collaboration)
+        .map((project) => [project.id, project.collaboration.revision]),
+    ),
+    ...(remote?.sharedRevisions || {}),
+  };
+}
+
+function projectPayload(project) {
+  const { collaboration: _collaboration, ...payload } = project;
+  return JSON.stringify(payload);
+}
+
+function sharedBaselineMap(workspace) {
+  return Object.fromEntries(
+    (workspace?.projects || [])
+      .filter((project) => project.collaboration)
+      .map((project) => [project.id, projectPayload(project)]),
+  );
+}
+
 export default function App({ session, onSessionExpired, onOpenAccount }) {
   const [workspace, setWorkspace] = useState(null);
   const [loadError, setLoadError] = useState('');
@@ -58,13 +110,18 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
   const [taskIsNew, setTaskIsNew] = useState(false);
   const [projectDialog, setProjectDialog] = useState(null);
   const [partDialog, setPartDialog] = useState(null);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [view, setView] = useState('tasks');
   const [toast, setToast] = useState(null);
+  const [syncConflict, setSyncConflict] = useState(null);
   const hydrated = useRef(false);
   const saveChain = useRef(Promise.resolve());
   const saveSequence = useRef(0);
+  const sharedRevisions = useRef({});
+  const sharedBaselines = useRef({});
 
   useEffect(() => {
     let active = true;
@@ -73,11 +130,14 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
     getServerWorkspace()
       .then(async (remote) => {
         const local = await loadWorkspace(session.user.id).catch(() => null);
-        const nextWorkspace = remote.workspace?.projects
+        const nextWorkspace = workspaceWithDefaults(remote.workspace?.projects
           ? remote.workspace
-          : local?.projects ? local : copy(seedWorkspace);
+          : local?.projects ? local : copy(seedWorkspace));
         if (!active) return;
+        sharedRevisions.current = revisionMap(remote, nextWorkspace);
+        sharedBaselines.current = sharedBaselineMap(nextWorkspace);
         setWorkspace(nextWorkspace);
+        setSyncConflict(null);
         hydrated.current = true;
         saveWorkspace(nextWorkspace, session.user.id).catch(() => {});
       })
@@ -95,25 +155,69 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
   }, [loadAttempt, onSessionExpired, session.user.id]);
 
   useEffect(() => {
-    if (!workspace || !hydrated.current) return undefined;
+    if (!workspace || !hydrated.current || syncConflict) return undefined;
     const sequence = ++saveSequence.current;
     const snapshot = copy(workspace);
+    const changedProjectIds = snapshot.projects
+      .filter((project) => project.collaboration && sharedBaselines.current[project.id] !== projectPayload(project))
+      .map((project) => project.id);
     setSaveStatus('saving');
     const timer = window.setTimeout(() => {
       saveWorkspace(snapshot, session.user.id).catch(() => {});
       saveChain.current = saveChain.current
         .catch(() => {})
-        .then(() => saveServerWorkspace(session.csrfToken, snapshot))
         .then(() => {
+          const serverSnapshot = copy(snapshot);
+          serverSnapshot.projects = serverSnapshot.projects.map((project) => project.collaboration
+            ? {
+                ...project,
+                collaboration: {
+                  ...project.collaboration,
+                  revision: sharedRevisions.current[project.id] ?? project.collaboration.revision,
+                },
+              }
+            : project);
+          return saveServerWorkspace(session.csrfToken, serverSnapshot, changedProjectIds);
+        })
+        .then((result) => {
+          const serverBaselines = sharedBaselineMap(result.workspace);
+          for (const projectId of changedProjectIds) {
+            if (result.sharedRevisions?.[projectId] !== undefined) {
+              sharedRevisions.current[projectId] = result.sharedRevisions[projectId];
+            }
+            if (serverBaselines[projectId] !== undefined) {
+              sharedBaselines.current[projectId] = serverBaselines[projectId];
+            }
+          }
+          const changedIds = new Set(changedProjectIds);
+          const newerProjectId = Object.entries(result.sharedRevisions || {})
+            .find(([projectId, revision]) => !changedIds.has(projectId)
+              && sharedRevisions.current[projectId] !== undefined
+              && revision !== sharedRevisions.current[projectId])?.[0];
+          if (newerProjectId) {
+            setSyncConflict({
+              projectId: newerProjectId,
+              message: 'A newer copy of this shared project is available. Reload it before making more changes.',
+            });
+            setSaveStatus('conflict');
+            return;
+          }
           if (sequence === saveSequence.current) setSaveStatus('saved');
         })
         .catch((error) => {
           if (error.status === 401) onSessionExpired();
+          else if (error.status === 409 && ['PROJECT_CONFLICT', 'PROJECT_ACCESS_CHANGED'].includes(error.code)) {
+            setSyncConflict({
+              projectId: error.projectId,
+              message: error.message,
+            });
+            setSaveStatus('conflict');
+          }
           else if (sequence === saveSequence.current) setSaveStatus('error');
         });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [workspace, session.csrfToken, session.user.id, onSessionExpired]);
+  }, [workspace, session.csrfToken, session.user.id, onSessionExpired, syncConflict]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -128,6 +232,9 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
     () => (activeProject ? projectMetrics(activeProject) : null),
     [activeProject],
   );
+  const activeMembers = activeProject?.collaboration?.members || [
+    { ...session.user, role: 'owner' },
+  ];
 
   const visibleTasks = useMemo(() => {
     if (!activeProject) return [];
@@ -178,26 +285,70 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
     );
   }
 
-  const updateProject = (projectId, updater) => {
+  const activityEvent = (type, summary, taskId = '') => ({
+    id: makeId('activity'),
+    type,
+    summary,
+    taskId,
+    actorId: session.user.id,
+    actorName: session.user.displayName,
+    createdAt: new Date().toISOString(),
+  });
+
+  const withActivity = (project, event) => event ? {
+    ...project,
+    activity: [event, ...(project.activity || [])].slice(0, 300),
+  } : project;
+
+  const applyServerWorkspace = (result) => {
+    if (!result) return;
+    const next = workspaceWithDefaults(result.workspace || {
+      version: 3,
+      activeProjectId: null,
+      projects: [],
+      templates: [],
+    });
+    sharedRevisions.current = revisionMap(result, next);
+    sharedBaselines.current = sharedBaselineMap(next);
+    setWorkspace(next);
+    setSyncConflict(null);
+    setSaveStatus('saved');
+    saveWorkspace(next, session.user.id).catch(() => {});
+  };
+
+  const reloadLatestWorkspace = async () => {
+    try {
+      const result = await getServerWorkspace();
+      applyServerWorkspace(result);
+      setToast({ tone: 'success', message: 'Loaded the latest shared project from the server.' });
+    } catch (error) {
+      if (error.status === 401) onSessionExpired();
+      else setToast({ tone: 'neutral', message: error.message || 'The latest project could not be loaded.' });
+    }
+  };
+
+  const updateProject = (projectId, updater, event = null) => {
     setWorkspace((current) => ({
       ...current,
       projects: current.projects.map((project) =>
         project.id === projectId
-          ? typeof updater === 'function' ? updater(project) : updater
+          ? withActivity(typeof updater === 'function' ? updater(project) : updater, event)
           : project,
       ),
     }));
   };
 
-  const updateActiveProject = (updater) => {
+  const updateActiveProject = (updater, event = null) => {
     if (!activeProject) return;
-    updateProject(activeProject.id, updater);
+    updateProject(activeProject.id, updater, event);
   };
 
   const selectProject = (projectId) => {
     setWorkspace((current) => ({ ...current, activeProjectId: projectId }));
     setOpenTaskId(null);
     setPartDialog(null);
+    setShareOpen(false);
+    setTemplatesOpen(false);
     setFilter('all');
     setSearch('');
     setView('tasks');
@@ -219,21 +370,34 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
   };
 
   const saveTask = (task) => {
+    const previous = activeProject.tasks.find((candidate) => candidate.id === task.id);
     const normalizedTask = {
       ...task,
+      assigneeId: task.assigneeId || '',
       materials: (task.materials || []).map(normalizePart),
     };
+    const assignee = activeMembers.find((member) => member.id === normalizedTask.assigneeId);
+    const event = taskIsNew
+      ? activityEvent('task', `added “${normalizedTask.title}”`, normalizedTask.id)
+      : previous?.status !== normalizedTask.status
+        ? activityEvent('completion', `moved “${normalizedTask.title}” to ${STATUS_LABELS[normalizedTask.status].toLowerCase()}`, normalizedTask.id)
+        : previous?.assigneeId !== normalizedTask.assigneeId
+          ? activityEvent('crew', `${assignee ? `assigned “${normalizedTask.title}” to ${assignee.displayName}` : `unassigned “${normalizedTask.title}”`}`, normalizedTask.id)
+          : (normalizedTask.comments || []).length > (previous?.comments || []).length
+            ? activityEvent('task', `added a shop note to “${normalizedTask.title}”`, normalizedTask.id)
+            : activityEvent('task', `updated “${normalizedTask.title}”`, normalizedTask.id);
     updateActiveProject((project) => ({
       ...project,
       tasks: taskIsNew
         ? [...project.tasks, normalizedTask]
         : project.tasks.map((current) => (current.id === normalizedTask.id ? normalizedTask : current)),
-    }));
+    }), event);
     closeTask();
     setToast({ tone: 'success', message: taskIsNew ? 'Task added to the board.' : 'Work order saved.' });
   };
 
   const deleteTask = (taskId) => {
+    const removedTitle = activeProject.tasks.find((task) => task.id === taskId)?.title || 'a task';
     updateActiveProject((project) => {
       const removedTask = project.tasks.find((task) => task.id === taskId);
       return {
@@ -249,13 +413,15 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
             blockedBy: task.blockedBy.filter((dependencyId) => dependencyId !== taskId),
           })),
       };
-    });
+    }, activityEvent('task', `removed “${removedTitle}”`));
     closeTask();
     setToast({ tone: 'neutral', message: 'Task removed. Its parts remain in the general project list.' });
   };
 
   const toggleTaskDone = (taskId) => {
     let newlyReady = [];
+    const target = activeProject.tasks.find((task) => task.id === taskId);
+    const nextDone = target?.status !== 'done';
     updateActiveProject((project) => {
       const beforeBlocked = new Set(
         project.tasks.filter((task) => isTaskBlocked(task, project.tasks)).map((task) => task.id),
@@ -273,7 +439,11 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
         (task) => beforeBlocked.has(task.id) && !isTaskBlocked(task, tasks) && task.status !== 'done',
       );
       return { ...project, tasks };
-    });
+    }, activityEvent(
+      'completion',
+      `${nextDone ? 'completed' : 'reopened'} “${target?.title || 'a task'}”`,
+      taskId,
+    ));
     window.setTimeout(() => {
       if (newlyReady.length) {
         setToast({
@@ -285,6 +455,10 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
   };
 
   const updatePartStatus = (taskId, materialId, procurement) => {
+    const part = [
+      ...(activeProject.unassignedMaterials || []),
+      ...activeProject.tasks.flatMap((task) => task.materials || []),
+    ].find((material) => material.id === materialId);
     updateActiveProject((project) => ({
       ...project,
       unassignedMaterials: (project.unassignedMaterials || []).map((material) =>
@@ -305,7 +479,7 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
             }
           : task,
       ),
-    }));
+    }), activityEvent('part', `marked “${part?.name || 'a part'}” ${PROCUREMENT_LABELS[procurement].toLowerCase()}`, taskId));
   };
 
   const savePart = ({ part, taskId }) => {
@@ -332,13 +506,21 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
         unassignedMaterials = [...unassignedMaterials, normalized];
       }
       return { ...project, tasks, unassignedMaterials };
-    });
+    }, activityEvent(
+      'part',
+      `${partDialog?.mode === 'edit' ? 'updated' : 'added'} “${normalized.name || 'untitled part'}”${taskId ? ' on a work order' : ' to the general parts list'}`,
+      taskId,
+    ));
     const editing = partDialog?.mode === 'edit';
     setPartDialog(null);
     setToast({ tone: 'success', message: editing ? 'Part details updated.' : 'Part added to the shopping list.' });
   };
 
   const deletePart = (partId) => {
+    const part = [
+      ...(activeProject.unassignedMaterials || []),
+      ...activeProject.tasks.flatMap((task) => task.materials || []),
+    ].find((material) => material.id === partId);
     updateActiveProject((project) => ({
       ...project,
       unassignedMaterials: (project.unassignedMaterials || []).filter((part) => part.id !== partId),
@@ -346,26 +528,47 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
         ...task,
         materials: (task.materials || []).filter((part) => part.id !== partId),
       })),
-    }));
+    }), activityEvent('part', `removed “${part?.name || 'a part'}”`));
     setPartDialog(null);
     setToast({ tone: 'neutral', message: 'Part removed from the project.' });
   };
 
   const saveProject = (project) => {
     const exists = workspace.projects.some((candidate) => candidate.id === project.id);
+    const event = activityEvent('project', exists ? 'updated the project details' : 'created the project');
     setWorkspace((current) => ({
       ...current,
       activeProjectId: project.id,
       projects: exists
-        ? current.projects.map((candidate) => candidate.id === project.id ? project : candidate)
-        : [...current.projects, project],
+        ? current.projects.map((candidate) => candidate.id === project.id ? withActivity(project, event) : candidate)
+        : [...current.projects, withActivity(project, event)],
     }));
     setProjectDialog(null);
     setView('tasks');
     setToast({ tone: 'success', message: exists ? 'Project details updated.' : 'New project is ready.' });
   };
 
-  const deleteProject = (projectId) => {
+  const deleteProject = async (projectId) => {
+    const project = workspace.projects.find((candidate) => candidate.id === projectId);
+    if (project?.collaboration) {
+      try {
+        const result = project.collaboration.role === 'owner'
+          ? await deleteSharedProject(session.csrfToken, projectId)
+          : await leaveSharedProject(session.csrfToken, projectId);
+        applyServerWorkspace(result);
+        setProjectDialog(null);
+        setPartDialog(null);
+        setOpenTaskId(null);
+        setToast({
+          tone: 'neutral',
+          message: project.collaboration.role === 'owner' ? 'Shared project deleted for the whole crew.' : 'You left the shared project.',
+        });
+      } catch (error) {
+        if (error.status === 401) onSessionExpired();
+        else setToast({ tone: 'neutral', message: error.message || 'The shared project could not be removed.' });
+      }
+      return;
+    }
     setWorkspace((current) => {
       const projects = current.projects.filter((project) => project.id !== projectId);
       return { ...current, projects, activeProjectId: projects[0]?.id || null };
@@ -374,6 +577,67 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
     setPartDialog(null);
     setOpenTaskId(null);
     setToast({ tone: 'neutral', message: 'Project deleted.' });
+  };
+
+  const saveTaskTemplate = (task) => {
+    const template = taskToTemplate(task);
+    setWorkspace((current) => ({
+      ...current,
+      templates: [template, ...(current.templates || [])].slice(0, 50),
+    }));
+    setToast({ tone: 'success', message: `“${template.name}” saved to your templates.` });
+  };
+
+  const useTaskTemplate = (template) => {
+    const task = instantiateTemplate(template);
+    updateActiveProject(
+      (project) => ({ ...project, tasks: [...project.tasks, task] }),
+      activityEvent('template', `added “${task.title}” from a template`, task.id),
+    );
+    setTemplatesOpen(false);
+    setView('tasks');
+    setFilter('all');
+    setToast({ tone: 'success', message: `“${task.title}” added with its checklist and parts.` });
+  };
+
+  const deleteTaskTemplate = (templateId) => {
+    setWorkspace((current) => ({
+      ...current,
+      templates: (current.templates || []).filter((template) => template.id !== templateId),
+    }));
+    setToast({ tone: 'neutral', message: 'Template removed.' });
+  };
+
+  const createCrewInvite = async (project) => {
+    const result = await createProjectInvite(session.csrfToken, project);
+    applyServerWorkspace(result);
+    window.setTimeout(() => {
+      updateProject(
+        project.id,
+        (current) => current,
+        activityEvent('crew', 'created a one-time crew invitation'),
+      );
+    });
+    return result;
+  };
+
+  const removeCrewMember = async (projectId, userId) => {
+    const member = activeProject?.collaboration?.members.find((candidate) => candidate.id === userId);
+    const result = await removeProjectMember(session.csrfToken, projectId, userId);
+    applyServerWorkspace(result);
+    window.setTimeout(() => {
+      updateProject(
+        projectId,
+        (project) => project,
+        activityEvent('crew', `removed ${member?.displayName || 'a crew member'} from the project`),
+      );
+    });
+  };
+
+  const leaveCrewProject = async (projectId) => {
+    const result = await leaveSharedProject(session.csrfToken, projectId);
+    applyServerWorkspace(result);
+    setToast({ tone: 'neutral', message: 'You left the shared project.' });
   };
 
   const exportBackup = () => {
@@ -396,6 +660,8 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
         onSelectProject={selectProject}
         onNewProject={() => setProjectDialog({ mode: 'new' })}
         onExport={exportBackup}
+        onOpenTemplates={() => setTemplatesOpen(true)}
+        onOpenCrew={() => setShareOpen(true)}
         user={session.user}
         onOpenAccount={onOpenAccount}
         open={sidebarOpen}
@@ -410,6 +676,7 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
                 <div className="project-kicker">
                   <span className="project-dot" style={{ '--project-color': activeProject.color }} />
                   {activeProject.vehicle || 'Workshop project'}
+                  {activeProject.collaboration && <span className="shared-project-badge"><Users size={12} /> Shared with {activeMembers.length}</span>}
                 </div>
                 <div className="project-heading-row">
                   <div>
@@ -421,8 +688,18 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
                       {saveStatus === 'saving' && <Clock3 size={14} />}
                       {saveStatus === 'saved' && <Check size={14} />}
                       {saveStatus === 'error' && <CloudOff size={14} />}
-                      {saveStatus === 'saving' ? 'Saving' : saveStatus === 'saved' ? 'Saved to server' : 'Not saved'}
+                      {saveStatus === 'conflict' && <AlertCircle size={14} />}
+                      {saveStatus === 'saving' ? 'Saving' : saveStatus === 'saved' ? 'Saved to server' : saveStatus === 'conflict' ? 'Newer copy found' : 'Not saved'}
                     </span>
+                    <button className="btn btn--ghost project-crew" onClick={() => setShareOpen(true)}>
+                      <Users size={17} /> Crew{activeMembers.length > 1 ? ` · ${activeMembers.length}` : ''}
+                    </button>
+                    <button className="btn btn--ghost project-template" onClick={() => setTemplatesOpen(true)}>
+                      <LayoutTemplate size={17} /> Templates
+                    </button>
+                    <button className="icon-btn icon-btn--bordered project-refresh" onClick={reloadLatestWorkspace} disabled={saveStatus === 'saving'} aria-label="Refresh projects from server" title="Refresh from server">
+                      <RefreshCw size={17} />
+                    </button>
                     <button className="icon-btn icon-btn--bordered" onClick={() => setProjectDialog({ mode: 'edit', project: activeProject })} aria-label="Project settings">
                       <Settings2 size={18} />
                     </button>
@@ -465,6 +742,12 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
                   </button>
                   <button className={view === 'materials' ? 'view-switcher__active' : ''} onClick={() => setView('materials')}>
                     <Package size={17} /> Parts
+                  </button>
+                  <button className={view === 'calendar' ? 'view-switcher__active' : ''} onClick={() => setView('calendar')}>
+                    <CalendarDays size={17} /> Calendar
+                  </button>
+                  <button className={view === 'activity' ? 'view-switcher__active' : ''} onClick={() => setView('activity')}>
+                    <History size={17} /> History
                   </button>
                 </div>
 
@@ -510,6 +793,7 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
                           key={task.id}
                           task={task}
                           tasks={activeProject.tasks}
+                          members={activeMembers}
                           onOpen={openExistingTask}
                           onToggleDone={toggleTaskDone}
                         />
@@ -531,7 +815,7 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
                     </div>
                   )}
                 </>
-              ) : (
+              ) : view === 'materials' ? (
                 <MaterialsView
                   project={activeProject}
                   onStatusChange={updatePartStatus}
@@ -539,6 +823,10 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
                   onEditPart={(entry) => setPartDialog({ mode: 'edit', entry })}
                   onAddPart={() => setPartDialog({ mode: 'new' })}
                 />
+              ) : view === 'calendar' ? (
+                <CalendarView project={activeProject} onOpenTask={openExistingTask} />
+              ) : (
+                <ActivityView project={activeProject} onOpenTask={openExistingTask} />
               )}
             </section>
           </>
@@ -557,9 +845,32 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
           task={selectedTask}
           tasks={activeProject.tasks}
           isNew={taskIsNew}
+          members={activeMembers}
+          currentUser={session.user}
           onClose={closeTask}
           onSave={saveTask}
           onDelete={deleteTask}
+          onSaveTemplate={saveTaskTemplate}
+        />
+      )}
+
+      {templatesOpen && activeProject && (
+        <TemplateDialog
+          templates={workspace.templates}
+          onClose={() => setTemplatesOpen(false)}
+          onUse={useTaskTemplate}
+          onDelete={deleteTaskTemplate}
+        />
+      )}
+
+      {shareOpen && activeProject && (
+        <ShareDialog
+          project={activeProject}
+          currentUser={session.user}
+          onClose={() => setShareOpen(false)}
+          onCreateInvite={createCrewInvite}
+          onRemoveMember={removeCrewMember}
+          onLeaveProject={leaveCrewProject}
         />
       )}
 
@@ -582,10 +893,13 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
         />
       )}
 
-      {saveStatus === 'error' && (
-        <div className="persistence-warning">
+      {(saveStatus === 'error' || syncConflict) && (
+        <div className={`persistence-warning ${syncConflict ? 'persistence-warning--conflict' : ''}`}>
           <AlertCircle size={17} />
-          The server could not save the latest change. Keep this tab open and try another edit after the connection returns.
+          <span>{syncConflict
+            ? syncConflict.message
+            : 'The server could not save the latest change. Keep this tab open and try another edit after the connection returns.'}</span>
+          {syncConflict && <button onClick={reloadLatestWorkspace}><RefreshCw size={15} /> Reload latest</button>}
         </div>
       )}
 

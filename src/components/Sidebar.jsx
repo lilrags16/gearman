@@ -2,10 +2,12 @@ import {
   Check,
   Database,
   Download,
+  LayoutTemplate,
   Menu,
   Plus,
   Settings,
   UserRound,
+  Users,
   X,
 } from 'lucide-react';
 import Logo from './Logo';
@@ -16,6 +18,8 @@ export default function Sidebar({
   onSelectProject,
   onNewProject,
   onExport,
+  onOpenTemplates,
+  onOpenCrew,
   user,
   onOpenAccount,
   open,
@@ -57,7 +61,7 @@ export default function Sidebar({
                 </span>
                 <span className="project-switcher__text">
                   <strong>{project.name}</strong>
-                  <span>{metrics.complete} of {metrics.total} jobs done</span>
+                  <span>{metrics.complete} of {metrics.total} jobs done{project.collaboration ? ' · Shared' : ''}</span>
                 </span>
                 <span className="project-switcher__percent">{metrics.percent}%</span>
               </button>
@@ -71,6 +75,22 @@ export default function Sidebar({
         </button>
 
         <div className="sidebar__footer">
+          <button className="sidebar__utility" onClick={() => {
+            onOpenTemplates();
+            onSetOpen(false);
+          }}>
+            <LayoutTemplate size={17} />
+            Task templates
+          </button>
+          {workspace.projects.length > 0 && (
+            <button className="sidebar__utility" onClick={() => {
+              onOpenCrew();
+              onSetOpen(false);
+            }}>
+              <Users size={17} />
+              Project crew
+            </button>
+          )}
           <button className="sidebar__utility" onClick={onExport}>
             <Download size={17} />
             Export backup

@@ -7,10 +7,11 @@ import {
 const API_BASE = `${import.meta.env.BASE_URL}api`;
 
 export class ApiRequestError extends Error {
-  constructor(message, status) {
+  constructor(message, status, details = {}) {
     super(message);
     this.name = 'ApiRequestError';
     this.status = status;
+    Object.assign(this, details);
   }
 }
 
@@ -30,6 +31,7 @@ async function request(path, { method = 'GET', body, csrfToken } = {}) {
     throw new ApiRequestError(
       payload?.error || 'Gearman could not reach the server. Try again.',
       response.status,
+      payload && typeof payload === 'object' ? payload : {},
     );
   }
   return payload;
@@ -83,10 +85,61 @@ export function getServerWorkspace() {
   return request('/workspace');
 }
 
-export function saveServerWorkspace(csrfToken, workspace) {
+export function saveServerWorkspace(csrfToken, workspace, changedProjectIds = undefined) {
   return request('/workspace', {
     method: 'PUT',
-    body: { workspace },
+    body: {
+      workspace,
+      ...(changedProjectIds === undefined ? {} : { changedProjectIds }),
+    },
+    csrfToken,
+  });
+}
+
+export function getProjectInvite(token) {
+  return request(`/invites/${encodeURIComponent(token)}`);
+}
+
+export function registerWithInvite(token, account) {
+  return request(`/invites/${encodeURIComponent(token)}/register`, {
+    method: 'POST',
+    body: account,
+  });
+}
+
+export function acceptProjectInvite(csrfToken, token) {
+  return request(`/invites/${encodeURIComponent(token)}/accept`, {
+    method: 'POST',
+    body: {},
+    csrfToken,
+  });
+}
+
+export function createProjectInvite(csrfToken, project) {
+  return request(`/projects/${encodeURIComponent(project.id)}/invites`, {
+    method: 'POST',
+    body: { project },
+    csrfToken,
+  });
+}
+
+export function removeProjectMember(csrfToken, projectId, userId) {
+  return request(`/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`, {
+    method: 'DELETE',
+    csrfToken,
+  });
+}
+
+export function leaveSharedProject(csrfToken, projectId) {
+  return request(`/projects/${encodeURIComponent(projectId)}/members/me`, {
+    method: 'DELETE',
+    csrfToken,
+  });
+}
+
+export function deleteSharedProject(csrfToken, projectId) {
+  return request(`/projects/${encodeURIComponent(projectId)}`, {
+    method: 'DELETE',
     csrfToken,
   });
 }

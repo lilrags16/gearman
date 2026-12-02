@@ -11,6 +11,7 @@ import {
   ChevronUp,
   Circle,
   ClipboardList,
+  CopyPlus,
   FileText,
   GripVertical,
   ImagePlus,
@@ -54,6 +55,7 @@ function newTask() {
     status: 'todo',
     priority: 'medium',
     dueDate: '',
+    assigneeId: '',
     blockedBy: [],
     subtasks: [],
     materials: [],
@@ -71,7 +73,17 @@ function cloneTask(task) {
   return cloned;
 }
 
-export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDelete }) {
+export default function TaskDrawer({
+  task,
+  tasks,
+  isNew,
+  members,
+  currentUser,
+  onClose,
+  onSave,
+  onDelete,
+  onSaveTemplate,
+}) {
   const [draft, setDraft] = useState(() => cloneTask(task));
   const [tab, setTab] = useState('plan');
   const [newStep, setNewStep] = useState('');
@@ -231,7 +243,8 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
       ...draft.comments,
       {
         id: makeId('comment'),
-        author: 'You',
+        author: currentUser.displayName,
+        authorId: currentUser.id,
         text,
         createdAt: new Date().toISOString(),
       },
@@ -344,7 +357,7 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
                 />
               </label>
 
-              <div className="field-row field-row--three">
+              <div className="field-row field-row--four">
                 <div className="field">
                   <span>Status</span>
                   <div className="select-wrap">
@@ -371,6 +384,18 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
                   <span>Due date</span>
                   <input type="date" value={draft.dueDate} onChange={(event) => update('dueDate', event.target.value)} />
                 </label>
+                <div className="field">
+                  <span>Assigned to</span>
+                  <div className="select-wrap">
+                    <select value={draft.assigneeId || ''} onChange={(event) => update('assigneeId', event.target.value)}>
+                      <option value="">Unassigned</option>
+                      {(members || []).map((member) => (
+                        <option key={member.id} value={member.id}>{member.displayName}{member.id === currentUser.id ? ' (you)' : ''}</option>
+                      ))}
+                    </select>
+                    <ChevronDown size={15} />
+                  </div>
+                </div>
               </div>
 
               <section className="editor-block">
@@ -789,7 +814,7 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
                 {draft.comments.length ? (
                   draft.comments.map((comment) => (
                     <article className="comment" key={comment.id}>
-                      <div className="comment__avatar">{comment.author.charAt(0)}</div>
+                      <div className="comment__avatar">{comment.author?.charAt(0) || '?'}</div>
                       <div>
                         <header><strong>{comment.author}</strong><span>{relativeTime(comment.createdAt)}</span></header>
                         <p>{comment.text}</p>
@@ -815,19 +840,24 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
         </div>
 
         <footer className="task-drawer__footer">
-          {!isNew && (
-            confirmDelete ? (
-              <div className="drawer-delete-confirm">
-                <span>Delete this task?</span>
-                <button onClick={() => onDelete(draft.id)}>Delete</button>
-                <button onClick={() => setConfirmDelete(false)}>Cancel</button>
-              </div>
-            ) : (
-              <button className="btn btn--danger-ghost" onClick={() => setConfirmDelete(true)} aria-label="Delete task">
-                <Trash2 size={17} /><span>Delete</span>
-              </button>
-            )
-          )}
+          <div className="task-drawer__secondary-actions">
+            {!isNew && (
+              confirmDelete ? (
+                <div className="drawer-delete-confirm">
+                  <span>Delete this task?</span>
+                  <button onClick={() => onDelete(draft.id)}>Delete</button>
+                  <button onClick={() => setConfirmDelete(false)}>Cancel</button>
+                </div>
+              ) : (
+                <button className="btn btn--danger-ghost" onClick={() => setConfirmDelete(true)} aria-label="Delete task">
+                  <Trash2 size={17} /><span>Delete</span>
+                </button>
+              )
+            )}
+            <button className="btn btn--ghost save-template-button" onClick={() => onSaveTemplate(draft)} disabled={!draft.title.trim()}>
+              <CopyPlus size={17} /> Save template
+            </button>
+          </div>
           <div className="task-drawer__actions">
             <button className="btn btn--ghost" onClick={onClose}>Cancel</button>
             <button className="btn btn--primary" onClick={save} disabled={!draft.title.trim()}>
