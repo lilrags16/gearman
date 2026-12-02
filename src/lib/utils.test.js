@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   getBlockingTasks,
   isTaskBlocked,
+  moveListItem,
   normalizePart,
+  normalizeSubtask,
   partProcurementStatus,
   projectMetrics,
   projectParts,
@@ -79,5 +81,24 @@ describe('part normalization', () => {
       purchased: true,
       unit: 'ea',
     });
+  });
+});
+
+describe('subtask helpers', () => {
+  it('upgrades legacy checklist rows with detail fields', () => {
+    expect(normalizeSubtask({ id: 'step-1', title: 'Bleed brakes', done: true })).toEqual({
+      id: 'step-1',
+      title: 'Bleed brakes',
+      done: true,
+      notes: '',
+      dueDate: '',
+    });
+  });
+
+  it('moves a subtask without mutating the original list', () => {
+    const original = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+    expect(moveListItem(original, 'b', -1).map((item) => item.id)).toEqual(['b', 'a', 'c']);
+    expect(original.map((item) => item.id)).toEqual(['a', 'b', 'c']);
+    expect(moveListItem(original, 'a', -1)).toBe(original);
   });
 });

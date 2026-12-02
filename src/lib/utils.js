@@ -77,6 +77,25 @@ export function normalizePart(part = {}) {
   };
 }
 
+export function normalizeSubtask(subtask = {}) {
+  return {
+    id: subtask.id || makeId('step'),
+    title: subtask.title || '',
+    done: Boolean(subtask.done),
+    notes: subtask.notes || '',
+    dueDate: subtask.dueDate || '',
+  };
+}
+
+export function moveListItem(items, itemId, direction) {
+  const index = items.findIndex((item) => item.id === itemId);
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= items.length) return items;
+  const moved = [...items];
+  [moved[index], moved[target]] = [moved[target], moved[index]];
+  return moved;
+}
+
 export function projectParts(project) {
   const taskParts = (project?.tasks || []).flatMap((task) =>
     (task.materials || []).map((part) => ({

@@ -18,7 +18,12 @@ import {
 export default function TaskCard({ task, tasks, onOpen, onToggleDone }) {
   const blockedBy = getBlockingTasks(task, tasks);
   const blocked = isTaskBlocked(task, tasks);
-  const completedSubtasks = task.subtasks.filter((item) => item.done).length;
+  const subtasks = task.subtasks || [];
+  const completedSubtasks = subtasks.filter((item) => item.done).length;
+  const subtaskPercent = subtasks.length
+    ? Math.round((completedSubtasks / subtasks.length) * 100)
+    : 0;
+  const nextSubtask = subtasks.find((item) => !item.done);
   const materialTotal = task.materials.reduce(
     (total, item) => total + Number(item.quantity || 0) * Number(item.cost || 0),
     0,
@@ -89,30 +94,37 @@ export default function TaskCard({ task, tasks, onOpen, onToggleDone }) {
           </div>
         )}
 
-        <div className="task-card__meta">
-          {task.subtasks.length > 0 && (
-            <span>
-              <CheckCircle2 size={15} />
-              {completedSubtasks}/{task.subtasks.length} steps
-            </span>
-          )}
-          {task.materials.length > 0 && (
-            <span>
-              <Package size={15} />
-              {task.materials.length} {task.materials.length === 1 ? 'part' : 'parts'} · {formatMoney(materialTotal)}
-            </span>
-          )}
-          {task.comments.length > 0 && (
-            <span>
-              <MessageSquare size={15} /> {task.comments.length}
-            </span>
-          )}
-          {task.photos.length > 0 && (
-            <span>
-              <Camera size={15} /> {task.photos.length}
-            </span>
-          )}
-        </div>
+        {subtasks.length > 0 && (
+          <div className="task-card__subtasks">
+            <div className="task-card__subtask-summary">
+              <span><CheckCircle2 size={14} /> {completedSubtasks}/{subtasks.length} subtasks</span>
+              <strong>{subtaskPercent}%</strong>
+            </div>
+            <div className="task-card__subtask-track" aria-hidden="true"><span style={{ width: `${subtaskPercent}%` }} /></div>
+            <small>{nextSubtask ? <>Next: <strong>{nextSubtask.title}</strong></> : 'All subtasks complete'}</small>
+          </div>
+        )}
+
+        {(task.materials.length > 0 || task.comments.length > 0 || task.photos.length > 0) && (
+          <div className="task-card__meta">
+            {task.materials.length > 0 && (
+              <span>
+                <Package size={15} />
+                {task.materials.length} {task.materials.length === 1 ? 'part' : 'parts'} · {formatMoney(materialTotal)}
+              </span>
+            )}
+            {task.comments.length > 0 && (
+              <span>
+                <MessageSquare size={15} /> {task.comments.length}
+              </span>
+            )}
+            {task.photos.length > 0 && (
+              <span>
+                <Camera size={15} /> {task.photos.length}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </article>
   );

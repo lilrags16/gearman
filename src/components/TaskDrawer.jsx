@@ -1,14 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   Camera,
+  CalendarDays,
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   Circle,
   ClipboardList,
+  FileText,
+  GripVertical,
   ImagePlus,
   Link2,
+  ListChecks,
   LockKeyhole,
   MessageSquare,
   Package,
@@ -19,11 +26,14 @@ import {
 } from 'lucide-react';
 import {
   compressImage,
+  formatDate,
   formatMoney,
   getBlockingTasks,
   isTaskBlocked,
   makeId,
+  moveListItem,
   normalizePart,
+  normalizeSubtask,
   relativeTime,
   wouldCreateCycle,
 } from '../lib/utils';
@@ -56,6 +66,7 @@ function newTask() {
 
 function cloneTask(task) {
   const cloned = structuredClone(task || newTask());
+  cloned.subtasks = (cloned.subtasks || []).map(normalizeSubtask);
   cloned.materials = (cloned.materials || []).map(normalizePart);
   return cloned;
 }
@@ -64,6 +75,11 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
   const [draft, setDraft] = useState(() => cloneTask(task));
   const [tab, setTab] = useState('plan');
   const [newStep, setNewStep] = useState('');
+  const [stepError, setStepError] = useState('');
+  const [showCompletedSteps, setShowCompletedSteps] = useState(true);
+  const [expandedSteps, setExpandedSteps] = useState(() => new Set());
+  const [draggedStepId, setDraggedStepId] = useState('');
+  const [dropTargetStepId, setDropTargetStepId] = useState('');
   const [newComment, setNewComment] = useState('');
   const [photoError, setPhotoError] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -73,6 +89,12 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
   useEffect(() => {
     setDraft(cloneTask(task));
     setTab('plan');
+    setNewStep('');
+    setStepError('');
+    setShowCompletedSteps(true);
+    setExpandedSteps(new Set());
+    setDraggedStepId('');
+    setDropTargetStepId('');
     setConfirmDelete(false);
   }, [task?.id, isNew]);
 
@@ -102,6 +124,11 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
       total + Number(material.quantity || 0) * Number(material.cost || 0),
     0,
   );
+  const completedStepCount = draft.subtasks.filter((step) => step.done).length;
+  const incompleteStepCount = draft.subtasks.length - completedStepCount;
+  const stepPercent = draft.subtasks.length
+    ? Math.round((completedStepCount / draft.subtasks.length) * 100)
+    : 0;
 
   const update = (field, value) => setDraft((current) => ({ ...current, [field]: value }));
 
@@ -120,10 +147,73 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
   };
 
   const addStep = () => {
-    const title = newStep.trim();
-    if (!title) return;
-    update('subtasks', [...draft.subtasks, { id: makeId('step'), title, done: false }]);
+    const titles = newStep
+      .split(/\r?\n/)
+      .map((title) => title.trim())
+      .filter(Boolean);
+    if (!titles.length) return;
+    const available = Math.max(0, 75 - draft.subtasks.length);
+    if (!available) {
+      setStepError('This task already has the maximum of 75 subtasks.');
+      return;
+    }
+    const accepted = titles.slice(0, available);
+    const additions = accepted.map((title) => normalizeSubtask({
+      id: makeId('step'),
+      title,
+    }));
+    update('subtasks', [...draft.subtasks, ...additions]);
     setNewStep('');
+    setStepError(titles.length > available
+      ? `Added ${available} subtasks. This task can hold up to 75.`
+      : '');
+  };
+
+  const moveStep = (stepId, direction) => {
+    setDraft((current) => ({
+      ...current,
+      subtasks: moveListItem(current.subtasks, stepId, direction),
+    }));
+  };
+
+  const moveStepTo = (sourceId, targetId) => {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    setDraft((current) => {
+      const sourceIndex = current.subtasks.findIndex((step) => step.id === sourceId);
+      if (sourceIndex < 0) return current;
+      const reordered = [...current.subtasks];
+      const [source] = reordered.splice(sourceIndex, 1);
+      const targetIndex = reordered.findIndex((step) => step.id === targetId);
+      if (targetIndex < 0) return current;
+      reordered.splice(targetIndex, 0, source);
+      return { ...current, subtasks: reordered };
+    });
+  };
+
+  const removeStep = (stepId) => {
+    removeCollectionItem('subtasks', stepId);
+    setExpandedSteps((current) => {
+      const next = new Set(current);
+      next.delete(stepId);
+      return next;
+    });
+  };
+
+  const toggleStepDetails = (stepId) => {
+    setExpandedSteps((current) => {
+      const next = new Set(current);
+      if (next.has(stepId)) next.delete(stepId);
+      else next.add(stepId);
+      return next;
+    });
+  };
+
+  const markAllSteps = (done) => {
+    setDraft((current) => ({
+      ...current,
+      subtasks: current.subtasks.map((step) => ({ ...step, done })),
+    }));
+    if (!done) setShowCompletedSteps(true);
   };
 
   const addMaterial = () => {
@@ -193,6 +283,13 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
       ...draft,
       title: draft.title.trim(),
       description: draft.description.trim(),
+      subtasks: draft.subtasks
+        .map((step) => normalizeSubtask({
+          ...step,
+          title: step.title.trim(),
+          notes: step.notes.trim(),
+        }))
+        .filter((step) => step.title),
       updatedAt: new Date().toISOString(),
     });
   };
@@ -319,56 +416,194 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
                 )}
               </section>
 
-              <section className="editor-block">
-                <div className="editor-block__title">
+              <section className="editor-block subtask-workbench">
+                <div className="editor-block__title subtask-heading">
                   <div>
-                    <span className="editor-block__icon"><CheckCircle2 size={17} /></span>
+                    <span className="editor-block__icon"><ListChecks size={18} /></span>
                     <div>
-                      <h3>Steps</h3>
-                      <p>Break the job into bite-size work.</p>
+                      <h3>Subtasks</h3>
+                      <p>Build an ordered checklist with notes and target dates.</p>
                     </div>
                   </div>
                   {draft.subtasks.length > 0 && (
-                    <strong className="step-count">
-                      {draft.subtasks.filter((step) => step.done).length}/{draft.subtasks.length}
-                    </strong>
+                    <div className="subtask-heading__progress" aria-label={`${completedStepCount} of ${draft.subtasks.length} subtasks complete`}>
+                      <strong>{completedStepCount}/{draft.subtasks.length}</strong>
+                      <span>{stepPercent}%</span>
+                    </div>
                   )}
                 </div>
-                <div className="step-list">
-                  {draft.subtasks.map((step) => (
-                    <div className={`step-row ${step.done ? 'step-row--done' : ''}`} key={step.id}>
-                      <button
-                        className="step-toggle"
-                        onClick={() => updateCollectionItem('subtasks', step.id, { done: !step.done })}
-                        aria-label={step.done ? 'Mark step unfinished' : 'Complete step'}
-                      >
-                        {step.done ? <Check size={14} /> : <Circle size={16} />}
-                      </button>
-                      <input
-                        value={step.title}
-                        onChange={(event) => updateCollectionItem('subtasks', step.id, { title: event.target.value })}
-                        aria-label="Step title"
-                      />
-                      <button className="row-remove" onClick={() => removeCollectionItem('subtasks', step.id)} aria-label="Remove step">
-                        <X size={16} />
+
+                {draft.subtasks.length > 0 && (
+                  <div className="subtask-overview">
+                    <div className="subtask-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={stepPercent}>
+                      <span style={{ width: `${stepPercent}%` }} />
+                    </div>
+                    <div className="subtask-overview__controls">
+                      {completedStepCount > 0 && (
+                        <button type="button" onClick={() => setShowCompletedSteps((value) => !value)}>
+                          {showCompletedSteps ? 'Hide completed' : `Show ${completedStepCount} completed`}
+                        </button>
+                      )}
+                      <button type="button" onClick={() => markAllSteps(incompleteStepCount > 0)}>
+                        {incompleteStepCount > 0 ? 'Mark all done' : 'Reopen all'}
                       </button>
                     </div>
-                  ))}
-                  <div className="add-inline">
-                    <Plus size={16} />
-                    <input
+                  </div>
+                )}
+
+                {draft.status === 'done' && incompleteStepCount > 0 && (
+                  <div className="subtask-parent-warning">
+                    <AlertCircle size={16} />
+                    This task is marked done, but {incompleteStepCount} {incompleteStepCount === 1 ? 'subtask is' : 'subtasks are'} still open.
+                  </div>
+                )}
+
+                <div className="subtask-list">
+                  {draft.subtasks.map((step, index) => {
+                    if (step.done && !showCompletedSteps) return null;
+                    const expanded = expandedSteps.has(step.id);
+                    return (
+                      <article
+                        className={`subtask-item ${step.done ? 'subtask-item--done' : ''} ${draggedStepId === step.id ? 'subtask-item--dragging' : ''} ${dropTargetStepId === step.id ? 'subtask-item--drop-target' : ''}`}
+                        key={step.id}
+                        onDragOver={(event) => {
+                          if (!draggedStepId || draggedStepId === step.id) return;
+                          event.preventDefault();
+                          event.dataTransfer.dropEffect = 'move';
+                          setDropTargetStepId(step.id);
+                        }}
+                        onDragLeave={(event) => {
+                          if (!event.currentTarget.contains(event.relatedTarget)) setDropTargetStepId('');
+                        }}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          moveStepTo(event.dataTransfer.getData('text/plain') || draggedStepId, step.id);
+                          setDraggedStepId('');
+                          setDropTargetStepId('');
+                        }}
+                      >
+                        <div className="subtask-item__main">
+                          <span
+                            className="subtask-grip"
+                            draggable
+                            title="Drag to reorder"
+                            onDragStart={(event) => {
+                              event.dataTransfer.effectAllowed = 'move';
+                              event.dataTransfer.setData('text/plain', step.id);
+                              setDraggedStepId(step.id);
+                            }}
+                            onDragEnd={() => {
+                              setDraggedStepId('');
+                              setDropTargetStepId('');
+                            }}
+                          >
+                            <GripVertical size={17} aria-hidden="true" />
+                          </span>
+                          <button
+                            type="button"
+                            className="subtask-toggle"
+                            onClick={() => updateCollectionItem('subtasks', step.id, { done: !step.done })}
+                            aria-label={step.done ? `Reopen ${step.title || 'subtask'}` : `Complete ${step.title || 'subtask'}`}
+                          >
+                            {step.done ? <Check size={15} /> : <Circle size={18} />}
+                          </button>
+                          <div className="subtask-item__copy">
+                            <input
+                              value={step.title}
+                              maxLength="180"
+                              onChange={(event) => updateCollectionItem('subtasks', step.id, { title: event.target.value })}
+                              onKeyDown={(event) => {
+                                if (event.altKey && event.key === 'ArrowUp') {
+                                  event.preventDefault();
+                                  moveStep(step.id, -1);
+                                }
+                                if (event.altKey && event.key === 'ArrowDown') {
+                                  event.preventDefault();
+                                  moveStep(step.id, 1);
+                                }
+                              }}
+                              aria-label="Subtask title"
+                            />
+                            {(step.dueDate || step.notes) && (
+                              <div className="subtask-item__meta">
+                                {step.dueDate && <span><CalendarDays size={13} /> Due {formatDate(step.dueDate)}</span>}
+                                {step.notes && <span><FileText size={13} /> Notes added</span>}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            className={`subtask-detail-toggle ${expanded ? 'subtask-detail-toggle--open' : ''}`}
+                            onClick={() => toggleStepDetails(step.id)}
+                            aria-expanded={expanded}
+                            aria-label={`${expanded ? 'Hide' : 'Show'} details for ${step.title || 'subtask'}`}
+                          >
+                            {expanded ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
+                          </button>
+                          <div className="subtask-item__actions" aria-label={`Reorder or remove ${step.title || 'subtask'}`}>
+                            <button type="button" onClick={() => moveStep(step.id, -1)} disabled={index === 0} aria-label="Move subtask up" title="Move up"><ArrowUp size={15} /></button>
+                            <button type="button" onClick={() => moveStep(step.id, 1)} disabled={index === draft.subtasks.length - 1} aria-label="Move subtask down" title="Move down"><ArrowDown size={15} /></button>
+                            <button type="button" className="subtask-remove" onClick={() => removeStep(step.id)} aria-label={`Remove ${step.title || 'subtask'}`} title="Remove subtask"><Trash2 size={15} /></button>
+                          </div>
+                        </div>
+
+                        {expanded && (
+                          <div className="subtask-item__details">
+                            <label className="field">
+                              <span>Subtask notes</span>
+                              <textarea
+                                value={step.notes}
+                                maxLength="1000"
+                                rows="2"
+                                onChange={(event) => updateCollectionItem('subtasks', step.id, { notes: event.target.value })}
+                                placeholder="Specs, measurements, or what to check…"
+                              />
+                            </label>
+                            <label className="field subtask-date-field">
+                              <span>Target date</span>
+                              <input type="date" value={step.dueDate} onChange={(event) => updateCollectionItem('subtasks', step.id, { dueDate: event.target.value })} />
+                            </label>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+
+                  {!draft.subtasks.length && (
+                    <div className="subtask-empty">
+                      <ListChecks size={22} />
+                      <div><strong>No subtasks yet</strong><span>Start with the first concrete move in this job.</span></div>
+                    </div>
+                  )}
+                  {!showCompletedSteps && completedStepCount === draft.subtasks.length && draft.subtasks.length > 0 && (
+                    <p className="subtask-hidden-note">All {completedStepCount} completed subtasks are hidden.</p>
+                  )}
+                </div>
+
+                <div className="subtask-composer">
+                  <div className="subtask-composer__field">
+                    <Plus size={18} />
+                    <textarea
                       value={newStep}
-                      onChange={(event) => setNewStep(event.target.value)}
+                      rows="1"
+                      maxLength="5000"
+                      onChange={(event) => {
+                        setNewStep(event.target.value);
+                        if (stepError) setStepError('');
+                      }}
                       onKeyDown={(event) => {
-                        if (event.key === 'Enter') {
+                        if (event.key === 'Enter' && !event.shiftKey) {
                           event.preventDefault();
                           addStep();
                         }
                       }}
-                      placeholder="Add a step"
+                      placeholder="Add a subtask, or paste a list"
+                      aria-label="New subtask titles"
                     />
-                    {newStep.trim() && <button onClick={addStep}>Add</button>}
+                    <button type="button" onClick={addStep} disabled={!newStep.trim()}>Add</button>
                   </div>
+                  <small>Enter adds · Shift+Enter starts another line · Paste multiple lines to add a batch</small>
+                  {stepError && <p className="subtask-error" role="alert">{stepError}</p>}
                 </div>
               </section>
             </div>
@@ -506,7 +741,7 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
                 <div>
                   <span className="eyebrow">Build photos</span>
                   <h3>Keep the before, during, and after</h3>
-                  <p>Photos are resized and saved privately on this device.</p>
+                  <p>Photos are resized and saved with this project.</p>
                 </div>
               </div>
               <input

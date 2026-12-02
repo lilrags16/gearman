@@ -7,7 +7,7 @@ export default defineConfig({
   server: {
     port: 4173,
     proxy: {
-      '/tools/gearman/api': 'http://127.0.0.1:4195',
+      '/tools/gearman/api': process.env.GEARMAN_DEV_API || 'http://127.0.0.1:4195',
     },
   },
   test: {
