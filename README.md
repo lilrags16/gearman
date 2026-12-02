@@ -36,4 +36,4 @@ npm run build
 
 ## Deployment
 
-Pushes to `main` run the test/build gate and deploy the generated `dist/` directory to `/var/www/bragsdale.net/tools/gearman` over the repository's configured deployment connection. The workflow then checks the public URL before completing.
+Pushes to `main` run the test/build gate and retain the generated `dist/` directory as a workflow artifact. Production is served by Caddy from `/var/www/bragsdale.net/tools/gearman` on the bragsdale.net host.
