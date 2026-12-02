@@ -23,6 +23,7 @@ import {
   getBlockingTasks,
   isTaskBlocked,
   makeId,
+  normalizePart,
   relativeTime,
   wouldCreateCycle,
 } from '../lib/utils';
@@ -54,7 +55,9 @@ function newTask() {
 }
 
 function cloneTask(task) {
-  return structuredClone(task || newTask());
+  const cloned = structuredClone(task || newTask());
+  cloned.materials = (cloned.materials || []).map(normalizePart);
+  return cloned;
 }
 
 export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDelete }) {
@@ -126,14 +129,7 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
   const addMaterial = () => {
     update('materials', [
       ...draft.materials,
-      {
-        id: makeId('material'),
-        name: '',
-        quantity: 1,
-        unit: 'ea',
-        cost: '',
-        purchased: false,
-      },
+      normalizePart({ id: makeId('material') }),
     ]);
   };
 
@@ -393,13 +389,24 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
                 {draft.materials.map((material) => (
                   <div className="material-card" key={material.id}>
                     <div className="material-card__head">
-                      <button
-                        className={material.purchased ? 'stock-check stock-check--done' : 'stock-check'}
-                        onClick={() => updateCollectionItem('materials', material.id, { purchased: !material.purchased })}
-                      >
-                        {material.purchased ? <Check size={15} /> : <Circle size={16} />}
-                        {material.purchased ? 'On hand' : 'Need to buy'}
-                      </button>
+                      <label className="part-status-field">
+                        <span>Procurement</span>
+                        <div className={`part-status-select part-status-select--${material.procurement}`}>
+                          <select
+                            value={material.procurement}
+                            onChange={(event) => updateCollectionItem('materials', material.id, {
+                              procurement: event.target.value,
+                              purchased: event.target.value === 'received',
+                            })}
+                            aria-label={`Procurement status for ${material.name || 'part'}`}
+                          >
+                            <option value="needed">Need to buy</option>
+                            <option value="ordered">Ordered</option>
+                            <option value="received">On hand</option>
+                          </select>
+                          <ChevronDown size={14} />
+                        </div>
+                      </label>
                       <button className="row-remove" onClick={() => removeCollectionItem('materials', material.id)} aria-label="Remove material">
                         <Trash2 size={16} />
                       </button>
@@ -412,6 +419,24 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
                         placeholder="e.g. Upper radiator hose"
                       />
                     </label>
+                    <div className="field-row material-card__identity">
+                      <label className="field">
+                        <span>Part number / SKU</span>
+                        <input
+                          value={material.partNumber}
+                          onChange={(event) => updateCollectionItem('materials', material.id, { partNumber: event.target.value })}
+                          placeholder="Optional"
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Supplier</span>
+                        <input
+                          value={material.supplier}
+                          onChange={(event) => updateCollectionItem('materials', material.id, { supplier: event.target.value })}
+                          placeholder="Store or vendor"
+                        />
+                      </label>
+                    </div>
                     <div className="field-row material-card__numbers">
                       <label className="field">
                         <span>Quantity</span>
@@ -446,12 +471,30 @@ export default function TaskDrawer({ task, tasks, isNew, onClose, onSave, onDele
                         </div>
                       </label>
                     </div>
+                    <label className="field material-card__source">
+                      <span>Purchase link</span>
+                      <input
+                        type="url"
+                        value={material.sourceUrl}
+                        onChange={(event) => updateCollectionItem('materials', material.id, { sourceUrl: event.target.value })}
+                        placeholder="https://…"
+                      />
+                    </label>
+                    <label className="field material-card__details">
+                      <span>Fitment / details</span>
+                      <textarea
+                        value={material.details}
+                        onChange={(event) => updateCollectionItem('materials', material.id, { details: event.target.value })}
+                        placeholder="Measurements, color, fitment, alternate part numbers…"
+                        rows="2"
+                      />
+                    </label>
                   </div>
                 ))}
                 <button className="add-card" onClick={addMaterial}>
                   <span><Plus size={19} /></span>
                   <strong>Add a part or material</strong>
-                  <small>Quantity, cost, and purchase status</small>
+                  <small>Details, supplier, cost, and procurement status</small>
                 </button>
               </div>
             </div>

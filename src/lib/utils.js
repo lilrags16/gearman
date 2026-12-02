@@ -10,6 +10,12 @@ export const PRIORITY_LABELS = {
   low: 'Low',
 };
 
+export const PROCUREMENT_LABELS = {
+  needed: 'Need to buy',
+  ordered: 'Ordered',
+  received: 'On hand',
+};
+
 export function makeId(prefix = 'id') {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
     return `${prefix}-${crypto.randomUUID()}`;
@@ -47,35 +53,65 @@ export function wouldCreateCycle(tasks, taskId, dependencyId) {
   return false;
 }
 
+export function partProcurementStatus(part) {
+  if (['needed', 'ordered', 'received'].includes(part?.procurement)) {
+    return part.procurement;
+  }
+  return part?.purchased ? 'received' : 'needed';
+}
+
+export function normalizePart(part = {}) {
+  const procurement = partProcurementStatus(part);
+  return {
+    id: part.id || makeId('material'),
+    name: part.name || '',
+    partNumber: part.partNumber || '',
+    supplier: part.supplier || '',
+    sourceUrl: part.sourceUrl || '',
+    details: part.details || '',
+    quantity: part.quantity ?? 1,
+    unit: part.unit || 'ea',
+    cost: part.cost ?? '',
+    procurement,
+    purchased: procurement === 'received',
+  };
+}
+
+export function projectParts(project) {
+  const taskParts = (project?.tasks || []).flatMap((task) =>
+    (task.materials || []).map((part) => ({
+      part: normalizePart(part),
+      taskId: task.id,
+      taskTitle: task.title,
+    })),
+  );
+  const unassigned = (project?.unassignedMaterials || []).map((part) => ({
+    part: normalizePart(part),
+    taskId: '',
+    taskTitle: 'General project',
+  }));
+  return [...taskParts, ...unassigned];
+}
+
 export function projectMetrics(project) {
   const tasks = project?.tasks || [];
+  const parts = projectParts(project).map((entry) => entry.part);
   const complete = tasks.filter((task) => task.status === 'done').length;
   const blocked = tasks.filter((task) => isTaskBlocked(task, tasks)).length;
   const ready = tasks.filter(
     (task) => task.status !== 'done' && !isTaskBlocked(task, tasks),
   ).length;
-  const materialTotal = tasks.reduce(
-    (total, task) =>
-      total +
-      (task.materials || []).reduce(
-        (taskTotal, item) =>
-          taskTotal + (Number(item.quantity) || 0) * (Number(item.cost) || 0),
-        0,
-      ),
-    0,
-  );
-  const purchasedTotal = tasks.reduce(
-    (total, task) =>
-      total +
-      (task.materials || [])
-        .filter((item) => item.purchased)
-        .reduce(
-          (taskTotal, item) =>
-            taskTotal + (Number(item.quantity) || 0) * (Number(item.cost) || 0),
-          0,
-        ),
-    0,
-  );
+  const partTotal = (part) => (Number(part.quantity) || 0) * (Number(part.cost) || 0);
+  const materialTotal = parts.reduce((total, part) => total + partTotal(part), 0);
+  const purchasedTotal = parts
+    .filter((part) => partProcurementStatus(part) === 'received')
+    .reduce((total, part) => total + partTotal(part), 0);
+  const orderedTotal = parts
+    .filter((part) => partProcurementStatus(part) === 'ordered')
+    .reduce((total, part) => total + partTotal(part), 0);
+  const neededTotal = parts
+    .filter((part) => partProcurementStatus(part) === 'needed')
+    .reduce((total, part) => total + partTotal(part), 0);
 
   return {
     total: tasks.length,
@@ -85,6 +121,12 @@ export function projectMetrics(project) {
     percent: tasks.length ? Math.round((complete / tasks.length) * 100) : 0,
     materialTotal,
     purchasedTotal,
+    orderedTotal,
+    neededTotal,
+    partCount: parts.length,
+    neededCount: parts.filter((part) => partProcurementStatus(part) === 'needed').length,
+    orderedCount: parts.filter((part) => partProcurementStatus(part) === 'ordered').length,
+    receivedCount: parts.filter((part) => partProcurementStatus(part) === 'received').length,
   };
 }
 

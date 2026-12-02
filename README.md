@@ -9,7 +9,10 @@ Gearman is a garage-friendly project tracker for cars, bikes, shop upgrades, and
 - Manages multiple projects from one project switcher
 - Tracks work orders with status, priority, due dates, and nested steps
 - Locks dependent tasks until their prerequisite work is complete
-- Rolls every task's materials into one project shopping list
+- Tracks part numbers, suppliers, fitment notes, purchase links, quantities, and unit costs
+- Assigns or reassigns parts to work orders while preserving a general project list
+- Separates parts into **Need to buy**, **Ordered**, and **On hand** procurement lanes
+- Rolls every task's parts into one focused project shopping list with extended costs
 - Stores task photos and timestamped shop notes
 - Exports the entire workspace as a JSON backup
 - Adapts to phones, tablets, and desktop screens

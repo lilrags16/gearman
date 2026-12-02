@@ -13,6 +13,7 @@ export default function ProjectDialog({ project, onClose, onSave, onDelete }) {
     description: project?.description || '',
     color: project?.color || COLORS[0],
     createdAt: project?.createdAt || new Date().toISOString(),
+    unassignedMaterials: project?.unassignedMaterials || [],
     tasks: project?.tasks || [],
   }));
   const [confirmDelete, setConfirmDelete] = useState(false);

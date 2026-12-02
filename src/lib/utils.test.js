@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   getBlockingTasks,
   isTaskBlocked,
+  normalizePart,
+  partProcurementStatus,
   projectMetrics,
+  projectParts,
   wouldCreateCycle,
 } from './utils';
 
@@ -13,7 +16,7 @@ const tasks = [
     id: 'c',
     status: 'done',
     blockedBy: [],
-    materials: [{ quantity: 2, cost: 5, purchased: true }],
+    materials: [{ id: 'part-c', name: 'Hose', quantity: 2, cost: 5, purchased: true }],
   },
 ];
 
@@ -40,6 +43,41 @@ describe('project metrics', () => {
       percent: 33,
       materialTotal: 10,
       purchasedTotal: 10,
+      receivedCount: 1,
+      neededCount: 0,
+    });
+  });
+
+  it('includes unassigned parts and procurement totals', () => {
+    const project = {
+      tasks,
+      unassignedMaterials: [
+        { id: 'part-u', name: 'Clamp', quantity: 4, cost: 2, procurement: 'needed' },
+        { id: 'part-o', name: 'Hose', quantity: 1, cost: 25, procurement: 'ordered' },
+      ],
+    };
+    expect(projectMetrics(project)).toMatchObject({
+      partCount: 3,
+      neededCount: 1,
+      orderedCount: 1,
+      receivedCount: 1,
+      neededTotal: 8,
+      orderedTotal: 25,
+      purchasedTotal: 10,
+      materialTotal: 43,
+    });
+    expect(projectParts(project)).toHaveLength(3);
+  });
+});
+
+describe('part normalization', () => {
+  it('migrates the legacy purchased flag to procurement state', () => {
+    expect(partProcurementStatus({ purchased: true })).toBe('received');
+    expect(partProcurementStatus({ purchased: false })).toBe('needed');
+    expect(normalizePart({ purchased: true })).toMatchObject({
+      procurement: 'received',
+      purchased: true,
+      unit: 'ea',
     });
   });
 });

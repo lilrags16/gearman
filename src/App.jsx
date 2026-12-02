@@ -21,12 +21,14 @@ import Sidebar from './components/Sidebar';
 import TaskCard from './components/TaskCard';
 import TaskDrawer from './components/TaskDrawer';
 import MaterialsView from './components/MaterialsView';
+import PartDialog from './components/PartDialog';
 import ProjectDialog from './components/ProjectDialog';
 import { seedWorkspace } from './lib/seed';
 import { loadWorkspace, saveWorkspace } from './lib/storage';
 import {
   formatMoney,
   isTaskBlocked,
+  normalizePart,
   projectMetrics,
 } from './lib/utils';
 
@@ -52,6 +54,7 @@ export default function App() {
   const [openTaskId, setOpenTaskId] = useState(null);
   const [taskIsNew, setTaskIsNew] = useState(false);
   const [projectDialog, setProjectDialog] = useState(null);
+  const [partDialog, setPartDialog] = useState(null);
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [view, setView] = useState('tasks');
@@ -115,8 +118,8 @@ export default function App() {
         return [
           task.title,
           task.description,
-          ...task.materials.map((item) => item.name),
-          ...task.comments.map((comment) => comment.text),
+          ...(task.materials || []).flatMap((item) => [item.name, item.partNumber, item.supplier, item.details]),
+          ...(task.comments || []).map((comment) => comment.text),
         ].some((value) => value?.toLowerCase().includes(query));
       })
       .sort((a, b) => {
@@ -156,6 +159,7 @@ export default function App() {
   const selectProject = (projectId) => {
     setWorkspace((current) => ({ ...current, activeProjectId: projectId }));
     setOpenTaskId(null);
+    setPartDialog(null);
     setFilter('all');
     setSearch('');
     setView('tasks');
@@ -177,28 +181,39 @@ export default function App() {
   };
 
   const saveTask = (task) => {
+    const normalizedTask = {
+      ...task,
+      materials: (task.materials || []).map(normalizePart),
+    };
     updateActiveProject((project) => ({
       ...project,
       tasks: taskIsNew
-        ? [...project.tasks, task]
-        : project.tasks.map((current) => (current.id === task.id ? task : current)),
+        ? [...project.tasks, normalizedTask]
+        : project.tasks.map((current) => (current.id === normalizedTask.id ? normalizedTask : current)),
     }));
     closeTask();
     setToast({ tone: 'success', message: taskIsNew ? 'Task added to the board.' : 'Work order saved.' });
   };
 
   const deleteTask = (taskId) => {
-    updateActiveProject((project) => ({
-      ...project,
-      tasks: project.tasks
-        .filter((task) => task.id !== taskId)
-        .map((task) => ({
-          ...task,
-          blockedBy: task.blockedBy.filter((dependencyId) => dependencyId !== taskId),
-        })),
-    }));
+    updateActiveProject((project) => {
+      const removedTask = project.tasks.find((task) => task.id === taskId);
+      return {
+        ...project,
+        unassignedMaterials: [
+          ...(project.unassignedMaterials || []),
+          ...(removedTask?.materials || []).map(normalizePart),
+        ],
+        tasks: project.tasks
+          .filter((task) => task.id !== taskId)
+          .map((task) => ({
+            ...task,
+            blockedBy: task.blockedBy.filter((dependencyId) => dependencyId !== taskId),
+          })),
+      };
+    });
     closeTask();
-    setToast({ tone: 'neutral', message: 'Task removed.' });
+    setToast({ tone: 'neutral', message: 'Task removed. Its parts remain in the general project list.' });
   };
 
   const toggleTaskDone = (taskId) => {
@@ -231,16 +246,21 @@ export default function App() {
     });
   };
 
-  const togglePurchased = (taskId, materialId) => {
+  const updatePartStatus = (taskId, materialId, procurement) => {
     updateActiveProject((project) => ({
       ...project,
+      unassignedMaterials: (project.unassignedMaterials || []).map((material) =>
+        !taskId && material.id === materialId
+          ? { ...normalizePart(material), procurement, purchased: procurement === 'received' }
+          : material,
+      ),
       tasks: project.tasks.map((task) =>
         task.id === taskId
           ? {
               ...task,
               materials: task.materials.map((material) =>
                 material.id === materialId
-                  ? { ...material, purchased: !material.purchased }
+                  ? { ...normalizePart(material), procurement, purchased: procurement === 'received' }
                   : material,
               ),
               updatedAt: new Date().toISOString(),
@@ -248,6 +268,49 @@ export default function App() {
           : task,
       ),
     }));
+  };
+
+  const savePart = ({ part, taskId }) => {
+    const normalized = normalizePart(part);
+    updateActiveProject((project) => {
+      let tasks = project.tasks.map((task) => ({
+        ...task,
+        materials: (task.materials || []).filter((material) => material.id !== normalized.id),
+      }));
+      let unassignedMaterials = (project.unassignedMaterials || [])
+        .filter((material) => material.id !== normalized.id);
+      const targetExists = taskId && tasks.some((task) => task.id === taskId);
+      if (targetExists) {
+        tasks = tasks.map((task) =>
+          task.id === taskId
+            ? {
+                ...task,
+                materials: [...task.materials, normalized],
+                updatedAt: new Date().toISOString(),
+              }
+            : task,
+        );
+      } else {
+        unassignedMaterials = [...unassignedMaterials, normalized];
+      }
+      return { ...project, tasks, unassignedMaterials };
+    });
+    const editing = partDialog?.mode === 'edit';
+    setPartDialog(null);
+    setToast({ tone: 'success', message: editing ? 'Part details updated.' : 'Part added to the shopping list.' });
+  };
+
+  const deletePart = (partId) => {
+    updateActiveProject((project) => ({
+      ...project,
+      unassignedMaterials: (project.unassignedMaterials || []).filter((part) => part.id !== partId),
+      tasks: project.tasks.map((task) => ({
+        ...task,
+        materials: (task.materials || []).filter((part) => part.id !== partId),
+      })),
+    }));
+    setPartDialog(null);
+    setToast({ tone: 'neutral', message: 'Part removed from the project.' });
   };
 
   const saveProject = (project) => {
@@ -270,6 +333,7 @@ export default function App() {
       return { ...current, projects, activeProjectId: projects[0]?.id || null };
     });
     setProjectDialog(null);
+    setPartDialog(null);
     setOpenTaskId(null);
     setToast({ tone: 'neutral', message: 'Project deleted from this device.' });
   };
@@ -348,7 +412,7 @@ export default function App() {
                 </div>
                 <div className="metric">
                   <span className="metric__icon metric__icon--parts"><Package size={18} /></span>
-                  <div><span>Parts planned</span><strong>{formatMoney(metrics.materialTotal)}</strong></div>
+                  <div><span>Parts left to get</span><strong>{metrics.neededCount} · {formatMoney(metrics.neededTotal)}</strong></div>
                 </div>
               </div>
             </header>
@@ -360,7 +424,7 @@ export default function App() {
                     <ClipboardList size={17} /> Tasks
                   </button>
                   <button className={view === 'materials' ? 'view-switcher__active' : ''} onClick={() => setView('materials')}>
-                    <Package size={17} /> Materials
+                    <Package size={17} /> Parts
                   </button>
                 </div>
 
@@ -430,8 +494,10 @@ export default function App() {
               ) : (
                 <MaterialsView
                   project={activeProject}
-                  onTogglePurchased={togglePurchased}
+                  onStatusChange={updatePartStatus}
                   onOpenTask={openExistingTask}
+                  onEditPart={(entry) => setPartDialog({ mode: 'edit', entry })}
+                  onAddPart={() => setPartDialog({ mode: 'new' })}
                 />
               )}
             </section>
@@ -463,6 +529,16 @@ export default function App() {
           onClose={() => setProjectDialog(null)}
           onSave={saveProject}
           onDelete={projectDialog.mode === 'edit' ? deleteProject : null}
+        />
+      )}
+
+      {partDialog && activeProject && (
+        <PartDialog
+          project={activeProject}
+          entry={partDialog.mode === 'edit' ? partDialog.entry : null}
+          onClose={() => setPartDialog(null)}
+          onSave={savePart}
+          onDelete={deletePart}
         />
       )}
 

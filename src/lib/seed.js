@@ -2,7 +2,7 @@ const stamp = (offsetHours = 0) =>
   new Date(Date.now() - offsetHours * 60 * 60 * 1000).toISOString();
 
 export const seedWorkspace = {
-  version: 1,
+  version: 2,
   activeProjectId: 'project-c10',
   projects: [
     {
@@ -12,6 +12,7 @@ export const seedWorkspace = {
       vehicle: '1968 Chevrolet C10 · 350 SBC',
       color: '#f28c28',
       createdAt: stamp(720),
+      unassignedMaterials: [],
       tasks: [
         {
           id: 'task-brakes',
@@ -34,7 +35,12 @@ export const seedWorkspace = {
               quantity: 2,
               unit: 'ea',
               cost: 24.99,
+              procurement: 'received',
               purchased: true,
+              partNumber: 'WC37024',
+              supplier: 'Local parts store',
+              sourceUrl: '',
+              details: 'Front drum-brake wheel cylinder; verify bore size before installation.',
             },
             {
               id: 'mat-brake-2',
@@ -42,7 +48,12 @@ export const seedWorkspace = {
               quantity: 2,
               unit: 'qt',
               cost: 9.49,
+              procurement: 'received',
               purchased: true,
+              partNumber: '',
+              supplier: 'Local parts store',
+              sourceUrl: '',
+              details: 'Unopened DOT 3 fluid only.',
             },
             {
               id: 'mat-brake-3',
@@ -50,7 +61,12 @@ export const seedWorkspace = {
               quantity: 1,
               unit: 'kit',
               cost: 18.75,
+              procurement: 'needed',
               purchased: false,
+              partNumber: 'H7148',
+              supplier: 'RockAuto',
+              sourceUrl: '',
+              details: 'One axle set; confirm spring layout against the old hardware.',
             },
           ],
           comments: [
@@ -84,7 +100,12 @@ export const seedWorkspace = {
               quantity: 1,
               unit: '25 ft roll',
               cost: 42.5,
+              procurement: 'needed',
               purchased: false,
+              partNumber: '',
+              supplier: 'Summit Racing',
+              sourceUrl: '',
+              details: 'Ethanol-safe 3/8 inch nickel-copper line.',
             },
             {
               id: 'mat-fuel-2',
@@ -92,7 +113,12 @@ export const seedWorkspace = {
               quantity: 6,
               unit: 'ea',
               cost: 1.25,
+              procurement: 'received',
               purchased: true,
+              partNumber: '',
+              supplier: 'Hardware store',
+              sourceUrl: '',
+              details: 'Fuel-injection style clamps, not worm-drive clamps.',
             },
           ],
           comments: [],
@@ -145,7 +171,12 @@ export const seedWorkspace = {
               quantity: 8,
               unit: 'ft',
               cost: 1.65,
+              procurement: 'received',
               purchased: true,
+              partNumber: '',
+              supplier: 'Electrical supply',
+              sourceUrl: '',
+              details: 'Split high-temperature loom for the starter and HEI runs.',
             },
           ],
           comments: [],
@@ -177,6 +208,7 @@ export const seedWorkspace = {
       vehicle: 'Garage · Infrastructure',
       color: '#42a5a1',
       createdAt: stamp(480),
+      unassignedMaterials: [],
       tasks: [
         {
           id: 'task-plan-air',
@@ -209,7 +241,12 @@ export const seedWorkspace = {
               quantity: 1,
               unit: 'kit',
               cost: 189,
+              procurement: 'ordered',
               purchased: false,
+              partNumber: 'AIR-LOOP-075',
+              supplier: 'Garage supply house',
+              sourceUrl: '',
+              details: '3/4 inch main loop with enough fittings for two drops.',
             },
           ],
           comments: [],
