@@ -66,6 +66,8 @@ export default function AccountDialog({ session, required, onClose, onSessionCha
     setMessage(null);
     try {
       const updated = await changePassword(session.csrfToken, currentPassword, newPassword);
+      // Use the server's refreshed mustChangePassword flag to unlock passkey
+      // enrollment only after the password update has succeeded.
       onSessionChange(updated);
       setCurrentPassword('');
       setNewPassword('');

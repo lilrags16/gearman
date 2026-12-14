@@ -50,6 +50,8 @@ export default function MaterialsView({
     all: metrics.partCount,
   };
 
+  // Filters narrow the rows only. Keep the counts and costs above the
+  // shopping list based on the entire project.
   const filtered = entries.filter((entry) => {
     if (filter !== 'all' && entry.part.procurement !== filter) return false;
     const query = search.trim().toLowerCase();

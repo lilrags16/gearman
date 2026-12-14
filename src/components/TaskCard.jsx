@@ -24,6 +24,8 @@ export default function TaskCard({ task, tasks, members, onOpen, onToggleDone })
   const subtaskPercent = subtasks.length
     ? Math.round((completedSubtasks / subtasks.length) * 100)
     : 0;
+  // The checklist order defines the next step even when a later step
+  // has an earlier date. Completion of the parent is tracked separately.
   const nextSubtask = subtasks.find((item) => !item.done);
   const materialTotal = task.materials.reduce(
     (total, item) => total + Number(item.quantity || 0) * Number(item.cost || 0),

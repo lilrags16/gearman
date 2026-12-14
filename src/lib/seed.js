@@ -1,6 +1,8 @@
 const stamp = (offsetHours = 0) =>
   new Date(Date.now() - offsetHours * 60 * 60 * 1000).toISOString();
 
+// App copies this example only when the account has neither a saved
+// workspace nor a browser cache. It goes through the legacy data defaults.
 export const seedWorkspace = {
   version: 2,
   activeProjectId: 'project-c10',

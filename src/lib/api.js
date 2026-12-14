@@ -4,6 +4,8 @@ import {
   startRegistration,
 } from '@simplewebauthn/browser';
 
+// Keep requests on the page origin so the scoped session cookie works
+// through both the Vite proxy and Caddy.
 const API_BASE = `${import.meta.env.BASE_URL}api`;
 
 export class ApiRequestError extends Error {
@@ -28,6 +30,8 @@ async function request(path, { method = 'GET', body, csrfToken } = {}) {
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
+    // Preserve the conflict code and project ID so autosave can pause
+    // on a stale shared project instead of retrying the same snapshot.
     throw new ApiRequestError(
       payload?.error || 'Gearman could not reach the server. Try again.',
       response.status,
@@ -52,6 +56,8 @@ export function signInWithPassword(username, password) {
   });
 }
 
+// The browser carries the short-lived flow cookie between options and
+// verification. A cancelled or expired prompt starts over with new options.
 export async function signInWithPasskey() {
   if (!supportsPasskeys()) throw new Error('This browser does not support passkeys.');
   const started = await request('/passkeys/authentication/options', {

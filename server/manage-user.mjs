@@ -18,6 +18,8 @@ async function stdin() {
 
 const command = process.argv[2];
 const username = option('--username');
+// Generate or read from stdin to keep passwords out of shell history
+// and process arguments.
 const generated = process.argv.includes('--generate');
 const passwordFromStdin = process.argv.includes('--password-stdin');
 if (!['create', 'password'].includes(command) || !username || (generated === passwordFromStdin)) {

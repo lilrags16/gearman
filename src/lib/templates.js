@@ -72,6 +72,8 @@ export const BUILT_IN_TEMPLATES = [
   },
 ];
 
+// Copy reusable instructions and part details explicitly. Dates, people,
+// dependencies, comments and photos belong to the original work order.
 export function taskToTemplate(task) {
   return {
     id: makeId('template'),
@@ -93,6 +95,8 @@ export function taskToTemplate(task) {
   };
 }
 
+// Generate IDs for every use, including the nested rows. Reusing part IDs
+// would cause reassignment or deletion to affect other copies of this job.
 export function instantiateTemplate(template) {
   const now = new Date().toISOString();
   return {

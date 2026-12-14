@@ -13,6 +13,8 @@ export default function PartDialog({ project, entry, onClose, onSave, onDelete }
   const [draft, setDraft] = useState(() =>
     normalizePart(entry?.part || { id: makeId('material') }),
   );
+  // Assignment comes from the list containing the part. App moves the
+  // record between lists on save, so the part itself has no taskId field.
   const [taskId, setTaskId] = useState(entry?.taskId || '');
   const [confirmDelete, setConfirmDelete] = useState(false);
 

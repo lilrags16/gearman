@@ -28,6 +28,8 @@ export default function ShareDialog({
   onRemoveMember,
   onLeaveProject,
 }) {
+  // Keep the one-time URL in this dialog only. Saving it to the project
+  // would make the link visible to every editor and include it in exports.
   const [invite, setInvite] = useState(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');

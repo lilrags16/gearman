@@ -7,6 +7,8 @@ const COLORS = ['#f28c28', '#42a5a1', '#d95d76', '#7a8ee8', '#8bb55a', '#d2a63f'
 export default function ProjectDialog({ project, onClose, onSave, onDelete }) {
   const editing = Boolean(project);
   const [draft, setDraft] = useState(() => ({
+    // A save replaces the whole project. Preserve the crew revision, history
+    // and any fields that this form does not edit.
     ...(project || {}),
     id: project?.id || makeId('project'),
     name: project?.name || '',

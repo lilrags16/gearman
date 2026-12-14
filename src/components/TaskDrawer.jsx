@@ -66,6 +66,8 @@ function newTask() {
   };
 }
 
+// Changes across all four tabs stay in a draft until Add task or Save work.
+// Normalize older checklist and part records without mutating the saved task.
 function cloneTask(task) {
   const cloned = structuredClone(task || newTask());
   cloned.subtasks = (cloned.subtasks || []).map(normalizeSubtask);
@@ -120,6 +122,8 @@ export default function TaskDrawer({
     };
   }, [onClose]);
 
+  // Use the draft in place of its saved version so dependency choices
+  // and the blocked warning respond immediately to unsaved edits.
   const taskListWithDraft = useMemo(
     () => [...tasks.filter((candidate) => candidate.id !== draft.id), draft],
     [tasks, draft],
@@ -164,6 +168,8 @@ export default function TaskDrawer({
       .map((title) => title.trim())
       .filter(Boolean);
     if (!titles.length) return;
+    // Accept as many nonempty lines as fit and tell the user about any
+    // truncation. Hidden completed rows still count toward the limit.
     const available = Math.max(0, 75 - draft.subtasks.length);
     if (!available) {
       setStepError('This task already has the maximum of 75 subtasks.');
@@ -195,6 +201,8 @@ export default function TaskDrawer({
       if (sourceIndex < 0) return current;
       const reordered = [...current.subtasks];
       const [source] = reordered.splice(sourceIndex, 1);
+      // Resolve the drop target after removal so downward drags still
+      // insert immediately before the target. Hidden rows keep their order.
       const targetIndex = reordered.findIndex((step) => step.id === targetId);
       if (targetIndex < 0) return current;
       reordered.splice(targetIndex, 0, source);

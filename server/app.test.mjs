@@ -7,6 +7,8 @@ import test from 'node:test';
 import { createRequestHandler, createUser } from './app.mjs';
 import { openDatabase } from './database.mjs';
 
+// Node fetch has no browser cookie jar. Replay just the name and value
+// and keep each simulated user's session separate.
 function firstCookie(response) {
   const values = response.headers.getSetCookie();
   return values[0]?.split(';', 1)[0] || '';
@@ -255,6 +257,8 @@ test('one-time crew invites share a canonical project and reject stale writes', 
   const currentOwnerWorkspace = await response.json();
   assert.equal(currentOwnerWorkspace.workspace.projects[0].name, 'Shared C10 Updated');
 
+  // Save the same stale view twice. Personal edits should succeed, while
+  // an explicit shared change must produce a conflict.
   const staleWorkspace = invitation.workspace;
   response = await fetch(`${base}/workspace`, {
     method: 'PUT',

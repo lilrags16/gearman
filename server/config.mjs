@@ -2,6 +2,8 @@ import path from 'node:path';
 
 const port = Number.parseInt(process.env.GEARMAN_PORT || '4195', 10);
 
+// The API and account CLI read this at startup. An explicit database file
+// overrides the directory for both.
 export const config = Object.freeze({
   port: Number.isInteger(port) && port > 0 && port < 65536 ? port : 4195,
   host: process.env.GEARMAN_HOST || '127.0.0.1',
@@ -18,6 +20,8 @@ export const config = Object.freeze({
   maxWorkspaceBytes: 25 * 1024 * 1024,
 });
 
+// The origin is matched against browser and WebAuthn requests. The app
+// path scopes cookies and invite links while basePath routes the API.
 export function validateConfig(value = config) {
   const origin = new URL(value.trustedOrigin);
   if (!['https:', 'http:'].includes(origin.protocol) || origin.pathname !== '/') {

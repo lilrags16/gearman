@@ -17,6 +17,8 @@ export default function AuthApp() {
   const [loading, setLoading] = useState(true);
   const [serverError, setServerError] = useState('');
   const [accountOpen, setAccountOpen] = useState(false);
+  // Keep the invite across sign-in. Looking it up only previews the project.
+  // Joining requires registration or explicit acceptance by the signed-in user.
   const [inviteToken, setInviteToken] = useState(() => new URLSearchParams(window.location.search).get('invite') || '');
   const [invite, setInvite] = useState(null);
   const [inviteLoading, setInviteLoading] = useState(Boolean(inviteToken));
@@ -75,6 +77,7 @@ export default function AuthApp() {
 
   const handleOpenAccount = useCallback(() => setAccountOpen(true), []);
 
+  // Remove the single-use token from the current history entry on exit.
   const clearInvite = useCallback(() => {
     const url = new URL(window.location.href);
     url.searchParams.delete('invite');

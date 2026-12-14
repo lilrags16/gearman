@@ -28,6 +28,9 @@ function userStateKey(userId) {
 export async function loadWorkspace(userId) {
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
+    // Older installs had a single "main" record. Claim it and mark its owner
+    // in one read/write transaction so two tabs cannot import it into different
+    // accounts. App prefers a saved server workspace over this cache.
     const transaction = db.transaction([STORE_NAME, META_STORE], 'readwrite');
     const workspaceStore = transaction.objectStore(STORE_NAME);
     const metaStore = transaction.objectStore(META_STORE);

@@ -38,6 +38,8 @@ export function verifyPassword(password, encoded) {
   const n = Number.parseInt(nValue, 10);
   const r = Number.parseInt(rValue, 10);
   const p = Number.parseInt(pValue, 10);
+  // Accept only known work factors. Changing these constants requires a
+  // way to verify and migrate existing hashes on successful login.
   if (n !== SCRYPT_N || r !== SCRYPT_R || p !== SCRYPT_P) return false;
   try {
     const expected = Buffer.from(hashValue, 'base64url');
@@ -90,6 +92,7 @@ export function normalizePasskeyLabel(value) {
 
 export function safeEqual(left, right) {
   if (typeof left !== 'string' || typeof right !== 'string') return false;
+  // timingSafeEqual requires matching byte lengths, including for UTF-8.
   const leftBuffer = Buffer.from(left);
   const rightBuffer = Buffer.from(right);
   return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer);

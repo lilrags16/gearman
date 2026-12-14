@@ -23,6 +23,8 @@ export function makeId(prefix = 'id') {
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+// Readiness is derived from unfinished direct prerequisites. Manual
+// completion takes precedence, even if a prerequisite is later reopened.
 export function isTaskBlocked(task, tasks) {
   if (!task || task.status === 'done') return false;
   return (task.blockedBy || []).some((dependencyId) => {
@@ -40,6 +42,8 @@ export function getBlockingTasks(task, tasks) {
 export function wouldCreateCycle(tasks, taskId, dependencyId) {
   if (taskId === dependencyId) return true;
 
+  // Adding taskId → dependencyId closes a cycle if the dependency already
+  // reaches taskId. Track visited tasks to handle old cyclic data safely.
   const visited = new Set();
   const stack = [dependencyId];
   while (stack.length) {
@@ -53,6 +57,8 @@ export function wouldCreateCycle(tasks, taskId, dependencyId) {
   return false;
 }
 
+// Old workspaces only recorded a purchase flag. Prefer explicit status
+// so an in-transit order stays distinct from parts already on the shelf.
 export function partProcurementStatus(part) {
   if (['needed', 'ordered', 'received'].includes(part?.procurement)) {
     return part.procurement;
@@ -96,6 +102,8 @@ export function moveListItem(items, itemId, direction) {
   return moved;
 }
 
+// Build the shopping list from the two storage locations. Keep the task
+// ID alongside each part so edits can be routed back without a second copy.
 export function projectParts(project) {
   const taskParts = (project?.tasks || []).flatMap((task) =>
     (task.materials || []).map((part) => ({
@@ -120,6 +128,7 @@ export function projectMetrics(project) {
   const ready = tasks.filter(
     (task) => task.status !== 'done' && !isTaskBlocked(task, tasks),
   ).length;
+  // Counts represent line items. Only the dollar totals multiply by quantity.
   const partTotal = (part) => (Number(part.quantity) || 0) * (Number(part.cost) || 0);
   const materialTotal = parts.reduce((total, part) => total + partTotal(part), 0);
   const purchasedTotal = parts
@@ -159,6 +168,8 @@ export function formatMoney(value) {
 
 export function formatDate(value, options = {}) {
   if (!value) return '';
+  // Parse calendar dates at local noon to avoid shifting a due date across
+  // midnight. Timestamps from activity records already include a time zone.
   const date = new Date(value.length === 10 ? `${value}T12:00:00` : value);
   if (Number.isNaN(date.getTime())) return '';
   return new Intl.DateTimeFormat('en-US', {
@@ -215,6 +226,8 @@ export async function compressImage(file) {
     img.src = source;
   });
 
+  // The JPEG travels inline with every workspace save. Shrink large photos
+  // before encoding, preserving aspect ratio and leaving small images unscaled.
   const maximum = 1600;
   const scale = Math.min(1, maximum / Math.max(image.width, image.height));
   const canvas = document.createElement('canvas');

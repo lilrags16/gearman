@@ -16,6 +16,8 @@ server.listen(config.port, config.host, () => {
   console.log(`Gearman API listening on http://${config.host}:${config.port}${config.basePath}`);
 });
 
+// Let in-flight requests finish before closing SQLite. The fallback
+// deadline fits within the systemd stop timeout.
 function shutdown(signal) {
   console.log(`Received ${signal}; closing Gearman API.`);
   server.close(() => {

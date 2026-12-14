@@ -1,97 +1,80 @@
 # Gearman
 
-Gearman is a garage-friendly project tracker for cars, bikes, shop upgrades, and any other hands-on build. It keeps the plan, parts, photos, notes, and task dependencies together behind a private owner account.
+[Open Gearman](https://bragsdale.net/tools/gearman/) · [Using Gearman](docs/USER_GUIDE.md) · [Development](docs/DEVELOPMENT.md) · [Server operations](docs/OPERATIONS.md)
 
-**Live app:** [bragsdale.net/tools/gearman](https://bragsdale.net/tools/gearman/)
+Gearman tracks hands-on projects, from a car restoration to a workshop remodel. Each project has work orders, ordered checklists, dependencies, a parts budget, photos, notes, a calendar and a history. Keep projects private or invite a crew to work on selected jobs.
 
-## What it does
+| I want to… | Start here |
+| --- | --- |
+| Sign in, add a passkey or plan a job | [User guide](docs/USER_GUIDE.md) |
+| Track costs, orders and parts on hand | [Parts and costs](docs/USER_GUIDE.md#parts-and-costs) |
+| Invite someone or handle a conflicting edit | [Working with a crew](docs/USER_GUIDE.md#working-with-a-crew) |
+| Run my own copy | [Local setup](#local-setup) |
+| Find code, configure the API or run tests | [Developer guide](docs/DEVELOPMENT.md) |
+| Create an account or reset a password | [Account administration](docs/OPERATIONS.md#account-administration) |
+| Deploy, check or roll back a release | [Server operations](docs/OPERATIONS.md) |
+| Back up or restore the whole application | [SQLite backups and recovery](docs/OPERATIONS.md#sqlite-backups-and-recovery) |
 
-- Manages multiple projects from one project switcher
-- Tracks work orders with status, priority, due dates, and ordered subtasks
-- Gives subtasks their own notes, target dates, progress, reordering, and batch entry
-- Assigns work orders to the owner or a member of the project crew
-- Locks dependent tasks until their prerequisite work is complete
-- Tracks part numbers, suppliers, fitment notes, purchase links, quantities, and unit costs
-- Assigns or reassigns parts to work orders while preserving a general project list
-- Separates parts into **Need to buy**, **Ordered**, and **On hand** procurement lanes
-- Rolls every task's parts into one focused project shopping list with extended costs
-- Stores task photos and timestamped shop notes
-- Turns any work order into a reusable personal template and includes four garage-ready starters
-- Shows task and subtask deadlines on a responsive shop calendar
-- Keeps a project history of task, part, assignment, template, and project changes
-- Shares selected projects through expiring, one-time crew links without exposing private projects
-- Lets an invited collaborator create an account, edit the shared project, and enroll a passkey
-- Detects stale shared-project edits before they overwrite a crewmate's newer work
-- Supports a password recovery login and phishing-resistant passkeys
-- Syncs the workspace between signed-in devices through server-side SQLite
-- Exports the entire workspace as a JSON backup
-- Adapts to phones, tablets, and desktop screens
+## Local setup
 
-## Data and privacy
+Use Git, Bash, npm and **Node.js 22.12 or newer**. Node includes SQLite. Use a current desktop browser and a fresh profile for testing. Two processes run locally, the Node API and the React app served by Vite.
 
-Project data is stored in `/var/lib/gearman/gearman.sqlite` on the server. Projects are private to their account until their owner creates a one-time crew link. A shared project has one canonical copy with an owner and editors; every other project remains isolated. The browser keeps a local IndexedDB cache so an existing pre-account workspace can be migrated on first sign-in, but SQLite is the source of truth after that migration. Use **Export backup** for a portable JSON copy.
+### Terminal 1 — API
 
-Crew links expire after seven days and stop working as soon as one person accepts. New accounts can only be created from a valid invitation. Removing a crew member revokes server access and clears that member's task assignments. Shared writes carry a project revision, so a stale browser receives a conflict instead of silently overwriting current work.
-
-Passwords are hashed with scrypt. Sign-in sessions use opaque, random HttpOnly/Secure cookies, writes require a same-origin CSRF token, and repeated password failures are rate-limited. Passkeys use WebAuthn with required user verification and are scoped to `bragsdale.net`.
-
-## Architecture
-
-- React and Vite frontend at `/tools/gearman/`
-- Small Node.js HTTP API at `/tools/gearman/api/*`
-- SQLite private workspaces, canonical shared projects, memberships, invitations, accounts, sessions, and passkeys
-- `@simplewebauthn/server` for WebAuthn verification
-- Caddy reverse proxy and a hardened systemd service
-
-## Development
-
-Gearman requires Node.js 22.12 or newer.
+Clone and install once.
 
 ```bash
+git clone https://github.com/lilrags16/gearman.git
+cd gearman
+node --version
 npm ci
-npm run dev
 ```
 
-The Vite development server proxies API calls to `127.0.0.1:4195`. In another terminal, create a local owner and run the API:
+Set these variables **in every new API or account-management shell** before running Gearman. This keeps development data outside the checkout and uses port 4295 to avoid the production service on 4195. The API and account commands read the process environment directly.
 
 ```bash
-export GEARMAN_DATA_DIR=/tmp/gearman-local-data
-export GEARMAN_TRUSTED_ORIGIN=http://127.0.0.1:4173
-export GEARMAN_RP_ID=127.0.0.1
-printf '%s' 'choose-a-local-password' | npm run user:create -- \
-  --username owner --display-name 'Shop Owner' --password-stdin
+unset GEARMAN_DATABASE_PATH GEARMAN_API_BASE GEARMAN_APP_PATH
+export GEARMAN_DATA_DIR="$HOME/.local/state/gearman-dev"
+export GEARMAN_HOST=127.0.0.1 GEARMAN_PORT=4295
+export GEARMAN_TRUSTED_ORIGIN=http://localhost:4173 GEARMAN_RP_ID=localhost
+mkdir -p -m 700 "$GEARMAN_DATA_DIR"
+```
+
+Create the first local account once. Keep the generated password private.
+
+```bash
+npm run user:create -- --username owner --display-name "Shop Owner" --generate
+```
+
+Start the API in that same shell.
+
+```bash
 npm run server
 ```
 
-The production build is configured for the `/tools/gearman/` base path:
+### Terminal 2 — web app
+
+From the repository root, start Vite with the matching API address.
+
+```bash
+GEARMAN_DEV_API=http://127.0.0.1:4295 npm run dev -- --host localhost --strictPort
+```
+
+Open [http://localhost:4173/tools/gearman/](http://localhost:4173/tools/gearman/). Use the exact hostname and port for cookies, origin checks and passkeys. Sign in as `owner`, replace the temporary password, and optionally choose **Add passkey**. Create a project, wait for **Saved to server**, and refresh to check persistence.
+
+Stop both processes with Ctrl+C. To return later, repeat the environment setup and start the two servers. Your local database stays at `$HOME/.local/state/gearman-dev/gearman.sqlite`.
+
+## Before pushing
 
 ```bash
 npm test
 npm run build
 ```
 
-`npm test` runs both the frontend unit suite and API integration tests. The test suite covers dependencies, procurement, subtask and template normalization, session protection, CSRF rejection, password rotation, passkey enrollment policy, SQLite persistence, one-time invitations, canonical shared updates, access revocation, and collaborative write conflicts.
+[GitHub Actions](.github/workflows/ci.yml) runs the tests and build on pull requests, pushes to `main` and manual runs. The `gearman-dist` artifact contains the frontend for 14 days. [Production deployment](docs/OPERATIONS.md#deploy-a-release) is manual and also requires the API.
 
-## Account administration
+## Data and privacy
 
-Create an owner with a generated one-time password:
+The API saves workspaces, accounts, passkey public keys and project memberships in SQLite. This app needs a running API. The browser keeps a per-account IndexedDB cache, which persists after sign-out. Use separate browser profiles on shared computers.
 
-```bash
-sudo -u www-data GEARMAN_DATA_DIR=/var/lib/gearman \
-  /usr/local/bin/node22 server/manage-user.mjs create \
-  --username owner --display-name 'Shop Owner' --generate
-```
-
-Reset a locked-out owner's recovery password and revoke existing sessions:
-
-```bash
-sudo -u www-data GEARMAN_DATA_DIR=/var/lib/gearman \
-  /usr/local/bin/node22 server/manage-user.mjs password \
-  --username owner --generate
-```
-
-Generated passwords are one-time values: Gearman requires the user to replace one before passkey enrollment.
-
-## Deployment
-
-Pushes to `main` run the test/build gate and retain the generated `dist/` directory as a workflow artifact. Production assets are served from `/var/www/bragsdale.net/tools/gearman`; the API runs from `/opt/gearman/current`; durable state lives in `/var/lib/gearman`. The tracked [systemd unit](deploy/gearman.service) and [Caddy snippet](deploy/Caddyfile.snippet) document the host integration.
+**Export backup** downloads a readable JSON copy of the current workspace, including shared projects and photos. There is no JSON import screen. Use [SQLite snapshots](docs/OPERATIONS.md#sqlite-backups-and-recovery) for full recovery. Keep passwords, crew links, database files, exports and private photos out of Git, issues and CI logs.

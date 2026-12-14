@@ -4,6 +4,8 @@ import { formatDate } from '../lib/utils';
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+// Due dates are local calendar days. Converting to UTC here could move
+// a deadline into another grid cell near midnight.
 function dateKey(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -15,6 +17,7 @@ function monthCells(anchor) {
   const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
   const start = new Date(first);
   start.setDate(1 - first.getDay());
+  // Six full weeks cover every month, including leading and trailing days.
   return Array.from({ length: 42 }, (_, index) => {
     const date = new Date(start);
     date.setDate(start.getDate() + index);
@@ -35,6 +38,8 @@ function calendarEntries(project) {
         kind: 'task',
       });
     }
+    // A step can have its own deadline even if its parent has none.
+    // Keep the parent ID so selecting either entry opens the same editor.
     for (const step of task.subtasks || []) {
       if (!step.dueDate) continue;
       entries.push({

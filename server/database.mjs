@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+// Both API and CLI run this on open. CREATE IF NOT EXISTS only adds
+// missing objects. Changing existing columns requires a migration.
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
@@ -105,6 +107,8 @@ const SCHEMA = `
 export function openDatabase(databasePath) {
   fs.mkdirSync(path.dirname(databasePath), { recursive: true, mode: 0o750 });
   const database = new DatabaseSync(databasePath);
+  // Enable cascades on each connection. WAL can hold committed data
+  // outside the main file until a checkpoint, so back up through SQLite.
   database.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
@@ -113,6 +117,9 @@ export function openDatabase(databasePath) {
     PRAGMA trusted_schema = OFF;
   `);
   database.exec(SCHEMA);
+  // Invoke the returned function to acquire a write lock before reading.
+  // Callbacks must be synchronous and cannot nest. An async callback would
+  // return a Promise and commit before its awaited work finishes.
   database.transaction = (callback) => (...args) => {
     database.exec('BEGIN IMMEDIATE');
     try {

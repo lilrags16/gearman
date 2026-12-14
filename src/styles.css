@@ -94,6 +94,7 @@ button:disabled {
   border: 0 !important;
 }
 
+/* Project navigation and workspace layout */
 .app-shell {
   min-height: 100vh;
 }
@@ -357,6 +358,7 @@ button:disabled {
   display: none;
 }
 
+/* Project header, sync state and shared controls */
 .main-content {
   min-height: 100vh;
   margin-left: 276px;
@@ -528,6 +530,7 @@ button:disabled {
   border: 1px solid var(--line);
 }
 
+/* Project progress and procurement summary */
 .metric-strip {
   display: grid;
   max-width: 1540px;
@@ -621,6 +624,7 @@ button:disabled {
   transition: width 400ms ease;
 }
 
+/* View switcher, search and task filters */
 .workspace-panel {
   max-width: 1640px;
   margin: 0 auto;
@@ -782,6 +786,7 @@ button:disabled {
   background: var(--ink);
 }
 
+/* Work order cards and checklist progress */
 .task-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(260px, 1fr));
@@ -1138,6 +1143,7 @@ button:disabled {
   line-height: 1.55;
 }
 
+/* Project shopping list and procurement filters */
 .materials-panel {
   overflow: hidden;
   background: #fff;
@@ -1580,6 +1586,7 @@ button:disabled {
   margin-top: 22px;
 }
 
+/* Modal overlays and task editor */
 .drawer-scrim,
 .modal-scrim {
   position: fixed;
@@ -1702,6 +1709,7 @@ button:disabled {
   padding: 23px 24px 34px;
 }
 
+/* Shared inputs and dependency picker */
 .field {
   display: flex;
   min-width: 0;
@@ -2035,6 +2043,7 @@ button:disabled {
   font-weight: 700;
 }
 
+/* Checklist controls, drag targets and batch entry */
 .subtask-overview {
   display: flex;
   align-items: center;
@@ -2435,6 +2444,7 @@ button:disabled {
   font-size: 1.35rem;
 }
 
+/* Parts inside a work order */
 .material-editor {
   display: flex;
   flex-direction: column;
@@ -2545,6 +2555,7 @@ button:disabled {
   font-size: 0.65rem;
 }
 
+/* Task photos and shop notes */
 .photo-drop {
   display: flex;
   min-height: 132px;
@@ -2784,6 +2795,7 @@ button:disabled {
   border-color: var(--red);
 }
 
+/* Project and part dialogs */
 .project-dialog {
   position: fixed;
   top: 50%;
@@ -2989,6 +3001,7 @@ button:disabled {
   background: var(--red);
 }
 
+/* Save feedback, empty workspace and startup */
 .toast {
   position: fixed;
   right: 24px;
@@ -3078,6 +3091,7 @@ button:disabled {
   line-height: 1.55;
 }
 
+/* Responsive workspace and editor layouts */
 @media (max-width: 1240px) {
   .task-grid {
     grid-template-columns: repeat(2, minmax(260px, 1fr));
@@ -3962,6 +3976,7 @@ button:disabled {
   line-height: 1.55;
 }
 
+/* Recovery password and passkey management */
 .account-scrim {
   cursor: default;
 }
@@ -4488,6 +4503,7 @@ button:disabled {
   box-shadow: 0 12px 36px rgba(77, 48, 10, 0.14);
 }
 
+/* Template library and common dialog layout */
 .template-dialog,
 .share-dialog {
   position: fixed;
@@ -4654,6 +4670,7 @@ button:disabled {
   color: var(--ink);
 }
 
+/* Calendar, agenda and unscheduled tasks */
 .calendar-workspace,
 .activity-workspace {
   padding-top: 24px;
@@ -4985,6 +5002,7 @@ button:disabled {
   max-width: 980px;
 }
 
+/* Daily project history */
 .activity-day {
   display: grid;
   grid-template-columns: 150px minmax(0, 1fr);
@@ -5123,6 +5141,7 @@ button.activity-event:hover {
   line-height: 1.5;
 }
 
+/* Crew membership and invitation links */
 .share-dialog {
   width: min(680px, calc(100vw - 32px));
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -5350,6 +5369,7 @@ button.activity-event:hover {
   border-top: 1px solid var(--line);
 }
 
+/* Invitation preview and registration */
 .invite-project-plate {
   display: grid;
   grid-template-columns: 48px minmax(0, 1fr) auto;

@@ -24,6 +24,7 @@ function dayLabel(value) {
   const today = new Date();
   const startToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const startDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  // Local midnights can be 23 or 25 hours apart across daylight saving changes.
   const difference = Math.round((startToday - startDate) / 86400000);
   if (difference === 0) return 'Today';
   if (difference === 1) return 'Yesterday';

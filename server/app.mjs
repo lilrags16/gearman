@@ -28,8 +28,12 @@ const LOGIN_LOCK_SECONDS = 15 * 60;
 const MAX_CHALLENGES = 2_048;
 const INVITE_LIFETIME_SECONDS = 7 * 24 * 60 * 60;
 const PROJECT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+// Run scrypt for unknown users too, to reduce timing differences between
+// a missing account and an incorrect password.
 const dummyPasswordHash = hashPassword('Gearman timing equalizer password');
 
+// These messages, headers and details go directly to the caller. Keep
+// internal failures in the server log.
 export class ApiError extends Error {
   constructor(status, message, headers = {}, details = {}) {
     super(message);
@@ -63,6 +67,8 @@ function parseStoredJson(value, message) {
   }
 }
 
+// Derive access, membership and revisions from SQLite for each viewer.
+// Never persist client-supplied permissions inside a project.
 function stripCollaboration(project) {
   const { collaboration: _collaboration, ...stored } = project;
   return stored;
@@ -89,6 +95,8 @@ function json(res, status, payload, { cookies = [], headers = {} } = {}) {
   res.end(body);
 }
 
+// The trusted proxy overwrites X-Real-IP for login throttling. Keep the
+// API on loopback so clients cannot supply this header directly.
 function requestIp(req) {
   const forwarded = req.headers['x-real-ip'];
   const value = Array.isArray(forwarded) ? forwarded[0] : forwarded;
@@ -109,6 +117,7 @@ async function readJson(req, maxBytes = 128 * 1024) {
   const declared = Number.parseInt(String(req.headers['content-length'] || ''), 10);
   if (Number.isFinite(declared) && declared > maxBytes) throw new ApiError(413, 'This request is too large.');
 
+  // Bound the stream too. Chunked requests can omit Content-Length.
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
@@ -190,6 +199,7 @@ function sessionFromRequest(database, req) {
     WHERE s.token_hash=? AND s.expires_at>?
   `).get(tokenHash, now);
   if (!row) return null;
+  // Throttle writes on frequent reads. The original expiry stays fixed.
   if (row.lastSeenAt < now - 5 * 60) {
     database.prepare('UPDATE sessions SET last_seen_at=? WHERE token_hash=?').run(now, tokenHash);
   }
@@ -223,6 +233,8 @@ function publicSession(database, session) {
   };
 }
 
+// Only a digest of the session cookie goes into SQLite. Give the browser
+// a separate CSRF token that JavaScript can read for signed-in writes.
 function createSession(database, config, userId, authMethod) {
   const token = randomToken();
   const csrfToken = randomToken();
@@ -277,6 +289,8 @@ function recordLoginFailure(database, key, now) {
   return lockedUntil;
 }
 
+// Sign-in and enrollment share a single flow cookie. A new prompt
+// replaces the previous pending challenge, even across browser tabs.
 function saveChallenge(database, config, req, { purpose, challenge, userId = null, sessionHash = null }) {
   const flow = randomToken();
   const flowHash = sha256(flow);
@@ -298,6 +312,9 @@ function saveChallenge(database, config, req, { purpose, challenge, userId = nul
   return { flow, cookie: flowCookie(config, flow, config.challengeSeconds) };
 }
 
+// Claim a matching challenge before awaiting WebAuthn verification so two
+// responses cannot redeem it. For enrollment, also require the user and
+// session that started the flow.
 function consumeChallenge(database, req, { purpose, userId = null, sessionHash = null }) {
   const flow = parseCookies(req.headers.cookie)[FLOW_COOKIE];
   if (!flow || !/^[A-Za-z0-9_-]{43}$/.test(flow)) {
@@ -483,6 +500,8 @@ async function verifyRegistration(database, config, req, res, session) {
   });
 }
 
+// The authenticator chooses a discoverable credential. Its ID determines
+// which account and public key to load when the assertion arrives.
 async function authenticationOptions(database, config, req, res) {
   const options = await generateAuthenticationOptions({
     rpID: config.rpId,
@@ -583,6 +602,8 @@ function decorateSharedProject(database, row) {
   };
 }
 
+// A null workspace permits first-run setup only when there is no private
+// row or membership. Preserve an empty list after the last project is deleted.
 function mergedWorkspace(database, userId) {
   const personalRow = database.prepare(`SELECT data_json AS dataJson, revision, updated_at AS updatedAt
       FROM workspaces WHERE user_id=?`).get(userId);
@@ -645,6 +666,8 @@ function validateWorkspace(workspace) {
 async function putWorkspace(database, config, req, res, session) {
   const body = await readJson(req, config.maxWorkspaceBytes);
   const workspace = validateWorkspace(body.workspace);
+  // Older clients omit this field and submit all shared projects. An
+  // explicit empty list means the save only updates private data.
   let changedProjectIds = null;
   if (body.changedProjectIds !== undefined) {
     if (!Array.isArray(body.changedProjectIds) || body.changedProjectIds.length > 500) {
@@ -655,6 +678,8 @@ async function putWorkspace(database, config, req, res, session) {
   const inputById = new Map(workspace.projects.map((project) => [project.id, project]));
   const memberships = sharedProjectRows(database, session.userId);
   const sharedIds = new Set(memberships.map((row) => row.projectId));
+  // Reject a stale copy after access was revoked before it can accidentally
+  // be saved as a private project.
   const revokedProject = workspace.projects.find((project) => project.collaboration && !sharedIds.has(project.id));
   if (revokedProject) {
     throw new ApiError(
@@ -679,6 +704,8 @@ async function putWorkspace(database, config, req, res, session) {
 
   const timestamp = nowIso();
   database.transaction(() => {
+    // Shared edits and the private snapshot commit together. A stale edit
+    // rolls the entire save back. Omitting a project does not delete it.
     for (const membership of memberships) {
       const submitted = inputById.get(membership.projectId);
       if (!submitted) continue;
@@ -687,6 +714,8 @@ async function putWorkspace(database, config, req, res, session) {
       if (Buffer.byteLength(projectJson) > config.maxWorkspaceBytes) {
         throw new ApiError(413, 'This shared project is too large to save. Remove a few photos and try again.');
       }
+      // A retry after a successful write can still carry the old revision.
+      // Identical content needs no further revision increment.
       if (projectJson === membership.dataJson) continue;
       if (!['owner', 'editor'].includes(membership.role)) {
         throw new ApiError(403, 'You do not have permission to edit this shared project.');
@@ -739,6 +768,8 @@ function inviteFromToken(database, token) {
   return { ...row, projectName: project.name || 'Untitled project' };
 }
 
+// The preview is accessible before sign-in. Keep project content and
+// crew details out of this response.
 function publicInvite(row) {
   return {
     projectId: row.projectId,
@@ -753,6 +784,8 @@ async function getProjectInvite(database, res, token) {
   json(res, 200, { invite: publicInvite(inviteFromToken(database, token)) });
 }
 
+// Check validity and use the link under one write lock. A successful
+// preview cannot establish that the invitation is still available.
 function consumeProjectInvite(database, token, userId) {
   return database.transaction(() => {
     const invite = inviteFromToken(database, token);
@@ -781,6 +814,8 @@ async function registerFromInvite(database, config, req, res, token) {
   let invite;
   try {
     database.transaction(() => {
+      // Register and join in one transaction. A duplicate username must
+      // leave the invitation available for the existing account.
       invite = inviteFromToken(database, token);
       user = createUser(database, {
         username,
@@ -844,6 +879,8 @@ async function createProjectInvite(database, config, req, res, session, projectI
   const expiresAt = nowSeconds() + INVITE_LIFETIME_SECONDS;
   database.transaction(() => {
     database.prepare('DELETE FROM project_invites WHERE expires_at<=?').run(nowSeconds());
+    // The first link moves a saved private project into shared storage.
+    // Later invitations leave the current shared copy untouched.
     const existing = database.prepare('SELECT owner_user_id AS ownerUserId FROM shared_projects WHERE project_id=?')
       .get(projectId);
     if (existing) {
@@ -921,6 +958,8 @@ async function leaveSharedProject(database, res, session, projectId) {
   json(res, 200, { left: true, ...mergedWorkspace(database, session.userId) });
 }
 
+// Run inside the membership change so affected assignments and the next
+// project revision become visible to other editors together.
 function clearMemberAssignments(database, projectId, userId) {
   const row = database.prepare('SELECT data_json AS dataJson FROM shared_projects WHERE project_id=?').get(projectId);
   if (!row) return;
@@ -959,6 +998,7 @@ export function createRequestHandler({ database, config, logger = console }) {
         return;
       }
 
+      // Check the origin of every mutation, including sign-in and registration.
       if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
         assertSameOrigin(req, config.trustedOrigin);
       }
@@ -997,6 +1037,8 @@ export function createRequestHandler({ database, config, logger = console }) {
         return;
       }
 
+      // All routes below require a session. Keep authenticated reads above
+      // the CSRF check and authenticated writes below it.
       const session = requireSession(database, req);
 
       if (req.method === 'GET' && route === '/workspace') {
@@ -1121,6 +1163,8 @@ export function createUser(database, { username, displayName, password, mustChan
   return { id: userId, username: normalizedUsername, displayName: normalizedDisplayName };
 }
 
+// The CLI reset revokes sessions. Registered passkeys must be removed
+// separately if a device was lost.
 export function replaceUserPassword(database, username, password, mustChangePassword = true) {
   const normalizedUsername = normalizeUsername(username);
   const passwordHash = hashPassword(password);

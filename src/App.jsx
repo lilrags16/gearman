@@ -87,6 +87,8 @@ function revisionMap(remote, workspace) {
   };
 }
 
+// Role, member list and revision come from the server. Comparing only stored
+// project fields keeps a membership update from looking like a local edit.
 function projectPayload(project) {
   const { collaboration: _collaboration, ...payload } = project;
   return JSON.stringify(payload);
@@ -120,6 +122,8 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
   const hydrated = useRef(false);
   const saveChain = useRef(Promise.resolve());
   const saveSequence = useRef(0);
+  // Track what we last read or saved for each shared project. The payload
+  // detects local edits and its matching revision guards the next write.
   const sharedRevisions = useRef({});
   const sharedBaselines = useRef({});
 
@@ -130,6 +134,8 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
     getServerWorkspace()
       .then(async (remote) => {
         const local = await loadWorkspace(session.user.id).catch(() => null);
+        // Only use cached or sample data after the API confirms there is no
+        // workspace. A failed fetch must never seed over existing work.
         const nextWorkspace = workspaceWithDefaults(remote.workspace?.projects
           ? remote.workspace
           : local?.projects ? local : copy(seedWorkspace));
@@ -156,6 +162,8 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
 
   useEffect(() => {
     if (!workspace || !hydrated.current || syncConflict) return undefined;
+    // Debounce bursts of edits, then send snapshots in order. An older response
+    // can update revision bookkeeping, but only the latest save can show "Saved".
     const sequence = ++saveSequence.current;
     const snapshot = copy(workspace);
     const changedProjectIds = snapshot.projects
@@ -167,6 +175,8 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
       saveChain.current = saveChain.current
         .catch(() => {})
         .then(() => {
+          // Read revisions when this request reaches the front of the queue.
+          // An earlier save may have incremented them during the debounce.
           const serverSnapshot = copy(snapshot);
           serverSnapshot.projects = serverSnapshot.projects.map((project) => project.collaboration
             ? {
@@ -180,6 +190,9 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
           return saveServerWorkspace(session.csrfToken, serverSnapshot, changedProjectIds);
         })
         .then((result) => {
+          // Only advance baselines for projects listed as changed. Adopting
+          // a crewmate's newer revision without their edits could let the next
+          // local save overwrite those edits. Ask for a reload in that case.
           const serverBaselines = sharedBaselineMap(result.workspace);
           for (const projectId of changedProjectIds) {
             if (result.sharedRevisions?.[projectId] !== undefined) {
@@ -295,11 +308,14 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
     createdAt: new Date().toISOString(),
   });
 
+  // History travels inside the project on every save, so bound its size.
   const withActivity = (project, event) => event ? {
     ...project,
     activity: [event, ...(project.activity || [])].slice(0, 300),
   } : project;
 
+  // A reload or membership change replaces the entire local workspace.
+  // After leaving the last shared project, null means an empty workspace.
   const applyServerWorkspace = (result) => {
     if (!result) return;
     const next = workspaceWithDefaults(result.workspace || {
@@ -399,6 +415,8 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
   const deleteTask = (taskId) => {
     const removedTitle = activeProject.tasks.find((task) => task.id === taskId)?.title || 'a task';
     updateActiveProject((project) => {
+      // Keep purchases on the general list and remove dangling prerequisites
+      // in the same edit so the parts totals and Ready filter stay consistent.
       const removedTask = project.tasks.find((task) => task.id === taskId);
       return {
         ...project,
@@ -423,6 +441,7 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
     const target = activeProject.tasks.find((task) => task.id === taskId);
     const nextDone = target?.status !== 'done';
     updateActiveProject((project) => {
+      // Compare both states so we announce a job only when its last blocker clears.
       const beforeBlocked = new Set(
         project.tasks.filter((task) => isTaskBlocked(task, project.tasks)).map((task) => task.id),
       );
@@ -485,6 +504,8 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
   const savePart = ({ part, taskId }) => {
     const normalized = normalizePart(part);
     updateActiveProject((project) => {
+      // A part belongs to one list at a time. Remove the old placement by ID
+      // before inserting it on the new task or falling back to General project.
       let tasks = project.tasks.map((task) => ({
         ...task,
         materials: (task.materials || []).filter((material) => material.id !== normalized.id),
@@ -609,6 +630,8 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
   };
 
   const createCrewInvite = async (project) => {
+    // The first link moves a private project into shared storage. Install
+    // the returned membership and revision before recording the history entry.
     const result = await createProjectInvite(session.csrfToken, project);
     applyServerWorkspace(result);
     window.setTimeout(() => {
@@ -640,6 +663,8 @@ export default function App({ session, onSessionExpired, onOpenAccount }) {
     setToast({ tone: 'neutral', message: 'You left the shared project.' });
   };
 
+  // Export the in-memory workspace so even a failed save can be recovered
+  // manually. Open form drafts have not yet reached this state.
   const exportBackup = () => {
     const blob = new Blob([JSON.stringify(workspace, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
